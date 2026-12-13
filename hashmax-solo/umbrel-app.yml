@@ -20,8 +20,10 @@ description: >-
   runs and simply waits for the node before handing out work.
 developer: HashMaximizer
 website: https://rayyork.com
-dependencies:
-  - sslabs-bitcoin-cash-node
+# NOTE: Bitcoin Cash Node must be installed + synced. It's a different community
+# store, so we don't declare a hard cross-store dependency (Umbrel can't resolve
+# those). The app connects to BCHN over the shared network via its config.
+dependencies: []
 repo: https://github.com/RayMFYork/hashmax-solo
 support: https://rayyork.com
 port: 3335
