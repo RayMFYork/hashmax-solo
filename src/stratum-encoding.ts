@@ -10,8 +10,16 @@ export function perWordByteSwap(buf: Buffer): Buffer {
   return out
 }
 
-export const prevhashToStratum = (prevHashBE: string) => perWordByteSwap(Buffer.from(prevHashBE, 'hex')).toString('hex')
-export const stratumToPrevhashBE = (stratumHex: string) => perWordByteSwap(Buffer.from(stratumHex, 'hex')).toString('hex')
+// mining.notify prevhash: pools reverse each 4-byte word AND then reverse the
+// whole 32 bytes (cgminer's per-word swab32 mapping header<->notify; NOMP's
+// reverseByteOrder). The earlier version did only the per-word swap, which left
+// the 8 words in reversed order — a real ASIC then hashes the wrong header and
+// ~all its shares are rejected. Both steps are involutions, so decode is the
+// same two steps in the opposite order.
+export const prevhashToStratum = (prevHashBE: string) =>
+  Buffer.from(perWordByteSwap(Buffer.from(prevHashBE, 'hex'))).reverse().toString('hex')
+export const stratumToPrevhashBE = (stratumHex: string) =>
+  perWordByteSwap(Buffer.from(stratumHex, 'hex').reverse()).toString('hex')
 
 /** Difficulty-1 target (Bitcoin convention). shareTarget = DIFF1 / difficulty. */
 export const DIFF1_TARGET = 0x00000000ffff0000000000000000000000000000000000000000000000000000n
