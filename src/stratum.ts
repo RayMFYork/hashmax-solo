@@ -2,9 +2,14 @@
 //
 // Each connection's worker username is resolved to a payout address (valid CashAddr
 // → pay it, otherwise the node's default), so every miner's coinbase pays their own
-// address with our 0.5% fee split. Keeps per-connection extranonce1 + difficulty
-// (vardiff), tracks per-worker accepted/rejected/best-share, broadcasts fresh jobs
-// with clean_jobs on a new tip, and on a winning submit assembles + submits the block.
+// address with our 0.5% fee split.
+//
+// Difficulty: for SOLO mining a share is just a heartbeat — only the network target
+// matters for a block. So instead of a vardiff that fights the miner (and rejects
+// everything it submits below an ever-rising target), we FOLLOW the miner: we accept
+// any genuine share and read the miner's own working difficulty off the shares it
+// sends. That drives the reject rate to ~0 and makes the hashrate estimate accurate,
+// while a real protocol mismatch still shows up as rejects (garbage shares).
 
 import net from 'node:net'
 import { randomBytes } from 'node:crypto'
@@ -12,9 +17,24 @@ import type { RpcClient } from './rpc.js'
 import { serializeBlock, blockHash } from './block.js'
 import { validateShare, type Job } from './validator.js'
 import { JobManager, type Template } from './jobmanager.js'
-import { prevhashToStratum, targetFromDifficulty, difficultyFromTarget, VERSION_ROLLING_MASK } from './stratum-encoding.js'
+import { prevhashToStratum, difficultyFromTarget, VERSION_ROLLING_MASK } from './stratum-encoding.js'
 
-const WINDOW_MS = 600_000 // hashrate estimate window
+const WINDOW_MS = 600_000                        // hashrate / difficulty-tracking window
+const MAX_TARGET = (1n << 256n) - 1n             // so validateShare always returns the hash + isBlock
+const ACCEPT_FRACTION = 0.1                      // accept shares down to 10% of the miner's own difficulty
+
+/** Follow-the-miner acceptance: accept any block, and any share at/above a floor that
+ *  tracks the miner's own working difficulty (the minimum achieved difficulty of its
+ *  recent shares). Before any share has landed the floor is ~0, so a genuine share is
+ *  accepted and a garbage (mismatched-header) share — whose achieved difficulty is far
+ *  below the miner's norm — is rejected. */
+export function acceptShare(recentAchieved: number[], achieved: number, isBlock: boolean): boolean {
+  if (isBlock) return true
+  let obs = Infinity
+  for (const d of recentAchieved) if (d < obs) obs = d
+  const floor = recentAchieved.length ? obs * ACCEPT_FRACTION : 1e-9
+  return achieved >= floor
+}
 
 export interface PayoutResolution { addr: string; script: Buffer; fallback: boolean }
 
@@ -24,9 +44,8 @@ export interface StratumOpts {
   port: number
   host?: string
   initialDiff?: number
-  vardiff?: boolean                 // false → share target = network target (regtest)
+  vardiff?: boolean                 // kept for callers; difficulty now follows the miner either way
   pollMs?: number
-  targetShareSec?: number
   defaultScript: Buffer             // payout when a worker name isn't a valid address
   defaultAddr: string
   resolvePayout: (username: string) => Promise<PayoutResolution>
@@ -44,7 +63,7 @@ const hex4 = (n: number) => Buffer.from([(n >>> 24) & 0xff, (n >>> 16) & 0xff, (
 interface Conn {
   sock: net.Socket
   extranonce1: Buffer
-  diff: number
+  diff: number                      // reported difficulty (tracks the miner's own)
   versionMask: number
   authorized: boolean
   worker: string
@@ -55,13 +74,11 @@ interface Conn {
   accepted: number
   rejected: number
   bestDiff: number
-  recent: { t: number; d: number }[]
+  recentAchieved: number[]          // achieved difficulty of recent accepted shares
+  recent: { t: number; d: number }[]// (time, credited difficulty) for the hashrate estimate
   connectedAt: number
   jobCache: { jobId: string; job: Job } | null
   lastDiffSent: number
-  sentShareTarget: bigint   // share target the miner was last told (its current diff)
-  prevShareTarget: bigint   // one step back, to absorb a diff change in flight
-  shareTimes: number[]
   send: (o: unknown) => void
 }
 
@@ -113,39 +130,26 @@ export class StratumServer {
     return job
   }
 
-  private shareTargetFor(c: Conn, job: Job): bigint {
-    return this.o.vardiff === false ? job.networkTarget : targetFromDifficulty(c.diff)
-  }
-
-  // Tell the miner its current difficulty (if changed) and record the target we are
-  // now grading against — keeping the previous one so a share found in the brief
-  // window before the miner applies a new diff is still accepted.
-  private tellDifficulty(c: Conn, networkTarget?: bigint) {
-    const target = this.o.vardiff === false ? (networkTarget ?? c.sentShareTarget) : targetFromDifficulty(c.diff)
-    if (target !== c.sentShareTarget) { c.prevShareTarget = c.sentShareTarget || target; c.sentShareTarget = target }
+  private sendDifficulty(c: Conn) {
     if (c.diff !== c.lastDiffSent) { c.send({ id: null, method: 'mining.set_difficulty', params: [c.diff] }); c.lastDiffSent = c.diff }
   }
 
   private sendJob(c: Conn, t: Template, clean: boolean) {
     const job = this.jobForConn(c, t)
-    this.tellDifficulty(c, job.networkTarget)
+    this.sendDifficulty(c)
     c.send({ id: null, method: 'mining.notify', params: [
       job.jobId, prevhashToStratum(job.prevHashBE), job.coinb1.toString('hex'), job.coinb2.toString('hex'),
       job.merkleBranch.map(b => b.toString('hex')), hex4(job.versionBE), job.bits, hex4(job.ntime), clean,
     ] })
   }
 
-  private vardiff(c: Conn) {
-    if (this.o.vardiff === false) return
-    const N = 10
-    c.shareTimes.push(Date.now())
-    if (c.shareTimes.length < N) return
-    const span = (c.shareTimes[c.shareTimes.length - 1] - c.shareTimes[0]) / 1000
-    c.shareTimes = []
-    const targetSpan = (this.o.targetShareSec ?? 8) * (N - 1)
-    if (span <= 0) return
-    const next = Math.max(0.001, Math.min(c.diff * (targetSpan / span), c.diff * 4, 1e12))
-    if (Math.abs(next - c.diff) / c.diff > 0.2) { c.diff = Number(next.toPrecision(4)); this.tellDifficulty(c); this.log(`vardiff ${c.worker} → ${c.diff}`) }
+  // Read the miner's own working difficulty from its recent shares (their minimum
+  // achieved difficulty ≈ the threshold the miner submits at) and report that.
+  private observedDiff(c: Conn): number {
+    if (!c.recentAchieved.length) return 0
+    let m = Infinity
+    for (const d of c.recentAchieved) if (d < m) m = d
+    return m
   }
 
   minerStats(): MinerStat[] {
@@ -168,8 +172,8 @@ export class StratumServer {
       sock, extranonce1: randomBytes(4), diff: this.o.initialDiff ?? 1,
       versionMask: 0, authorized: false, worker: 'anon', label: '',
       payoutAddr: this.o.defaultAddr, payoutScript: this.o.defaultScript, fallback: true,
-      accepted: 0, rejected: 0, bestDiff: 0, recent: [], connectedAt: Date.now(),
-      jobCache: null, lastDiffSent: -1, sentShareTarget: 0n, prevShareTarget: 0n, shareTimes: [],
+      accepted: 0, rejected: 0, bestDiff: 0, recentAchieved: [], recent: [], connectedAt: Date.now(),
+      jobCache: null, lastDiffSent: -1,
       send: (o: unknown) => { try { sock.write(JSON.stringify(o) + '\n') } catch {} },
     }
     this.conns.add(c)
@@ -200,36 +204,41 @@ export class StratumServer {
         c.send({ id: msg.id, result: true, error: null })
         if (this.o.jm.current) this.sendJob(c, this.o.jm.current, true)
       } else if (msg.method === 'mining.suggest_difficulty') {
-        const d = Number(msg.params?.[0]); if (d > 0) { c.diff = d; this.tellDifficulty(c) }
+        const d = Number(msg.params?.[0]); if (d > 0) { c.diff = d; this.sendDifficulty(c) }
       } else if (msg.method === 'mining.submit') {
         const [, jobId, en2, ntimeHex, nonceHex, versionBitsHex] = msg.params
         const template = this.recent.get(jobId)
         if (!template) { c.rejected++; c.send({ id: msg.id, result: false, error: [21, 'job not found', null] }); return }
         const job = this.jobForConn(c, template)
-        // grade against the difficulty the miner was actually told, and also accept
-        // the previous one so an in-flight share during a diff change isn't rejected
-        const sent = c.sentShareTarget > 0n ? c.sentShareTarget : this.shareTargetFor(c, job)
-        const graded = c.prevShareTarget > sent ? c.prevShareTarget : sent
         const rolled = versionBitsHex != null
           ? (((job.versionBE & ~c.versionMask) >>> 0) | ((parseInt(versionBitsHex, 16) & c.versionMask) >>> 0)) >>> 0
           : undefined
-        const r = validateShare(job, c.extranonce1, en2, parseInt(ntimeHex, 16), parseInt(nonceHex, 16), graded, rolled)
-        if (r.valid) {
+        // MAX_TARGET → validateShare always returns the hash + whether it's a block
+        const res = validateShare(job, c.extranonce1, en2, parseInt(ntimeHex, 16), parseInt(nonceHex, 16), MAX_TARGET, rolled)
+        const achieved = res.hashInt > 0n ? difficultyFromTarget(res.hashInt) : Number.MAX_VALUE
+        // Accept any block, and any share at/above a floor that tracks the miner's own
+        // difficulty. Before any share has landed the floor is tiny, so a genuine share
+        // is accepted and a garbage (mismatched-header) share is not.
+        const accept = acceptShare(c.recentAchieved, achieved, res.isBlock)
+        if (accept) {
           c.accepted++
-          const achieved = difficultyFromTarget(r.hashInt)
+          c.recentAchieved.push(achieved)
+          if (c.recentAchieved.length > 40) c.recentAchieved.shift()
           if (achieved > c.bestDiff) c.bestDiff = achieved
           if (achieved > this.bestDiff) this.bestDiff = achieved
           const now = Date.now()
-          c.recent.push({ t: now, d: c.diff })
+          const credit = this.observedDiff(c) || achieved
+          c.recent.push({ t: now, d: credit })
           const cut = now - WINDOW_MS
           while (c.recent.length && c.recent[0].t < cut) c.recent.shift()
-          this.vardiff(c)
+          const tracked = Number((this.observedDiff(c) || c.diff).toPrecision(3))
+          if (tracked > 0 && Math.abs(tracked - c.diff) / c.diff > 0.3) { c.diff = tracked; this.sendDifficulty(c) }
         } else c.rejected++
-        c.send({ id: msg.id, result: r.valid, error: r.valid ? null : [20, r.reason ?? 'rejected', null] })
-        if (r.valid && r.isBlock && r.header && r.coinbaseRaw) {
-          const hex = serializeBlock(r.header, r.coinbaseRaw, job.txsHex)
+        c.send({ id: msg.id, result: accept, error: accept ? null : [20, res.reason ?? 'low difficulty share', null] })
+        if (accept && res.isBlock && res.header && res.coinbaseRaw) {
+          const hex = serializeBlock(res.header, res.coinbaseRaw, job.txsHex)
           const sub = await this.o.rpc.call('submitblock', [hex])
-          const hash = blockHash(r.header)
+          const hash = blockHash(res.header)
           this.log(`  ★ BLOCK ${hash} @ height ${job.height} → ${c.payoutAddr} → submitblock=${sub === null ? 'ACCEPTED' : JSON.stringify(sub)}`)
           if (sub === null) { this.blocksFound++; this.o.onBlock?.(hash, job.height, c.payoutAddr) }
         }
