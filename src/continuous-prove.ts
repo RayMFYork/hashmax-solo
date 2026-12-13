@@ -20,9 +20,19 @@ async function main() {
   if (info.blocks < 200) await rpc.call('generatetoaddress', [200 - info.blocks, minerAddr], true)
   const startHeight = await rpc.call('getblockcount')
 
-  const jm = new JobManager(rpc, minerScript, feeScript, FEE_BPS)
+  const scriptCache = new Map<string, Buffer>()
+  const resolvePayout = async (username: string) => {
+    const candidate = (username || '').split('.')[0].trim()
+    if (candidate) {
+      const cached = scriptCache.get(candidate)
+      if (cached) return { addr: candidate, script: cached, fallback: false }
+      try { const v = await rpc.call('validateaddress', [candidate]); if (v.isvalid && v.scriptPubKey) { const s = Buffer.from(v.scriptPubKey, 'hex'); scriptCache.set(candidate, s); return { addr: candidate, script: s, fallback: false } } } catch {}
+    }
+    return { addr: minerAddr, script: minerScript, fallback: true }
+  }
+  const jm = new JobManager(rpc, feeScript, FEE_BPS)
   let blocks = 0
-  const server = new StratumServer({ rpc, jm, port: PORT, vardiff: false, pollMs: 1200, onBlock: () => { blocks++ }, log: () => {} })
+  const server = new StratumServer({ rpc, jm, port: PORT, vardiff: false, pollMs: 1200, defaultScript: minerScript, defaultAddr: minerAddr, resolvePayout, onBlock: () => { blocks++ }, log: () => {} })
   await server.start()
   console.log(`continuous service on :${PORT} · starting height ${startHeight} · mining 8s…`)
 

@@ -24,6 +24,7 @@ export interface Job {
 export interface ShareResult {
   valid: boolean
   isBlock: boolean
+  hashInt: bigint      // PoW value of the submitted header (for best-share tracking)
   header?: Buffer
   coinbaseRaw?: Buffer
   reason?: string
@@ -43,6 +44,6 @@ export function validateShare(
   const base: HeaderBase = { version: versionOverride ?? job.versionBE, prevHashBE: job.prevHashBE, merkleRootLE: root, ntime, bits: job.bits }
   const header = buildHeader(base, nonce)
   const h = headerHashInt(header)
-  if (h > shareTarget) return { valid: false, isBlock: false, reason: 'hash above share target' }
-  return { valid: true, isBlock: h <= job.networkTarget, header, coinbaseRaw }
+  if (h > shareTarget) return { valid: false, isBlock: false, hashInt: h, reason: 'hash above share target' }
+  return { valid: true, isBlock: h <= job.networkTarget, hashInt: h, header, coinbaseRaw }
 }
