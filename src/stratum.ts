@@ -59,6 +59,8 @@ interface Conn {
   connectedAt: number
   jobCache: { jobId: string; job: Job } | null
   lastDiffSent: number
+  sentShareTarget: bigint   // share target the miner was last told (its current diff)
+  prevShareTarget: bigint   // one step back, to absorb a diff change in flight
   shareTimes: number[]
   send: (o: unknown) => void
 }
@@ -115,9 +117,18 @@ export class StratumServer {
     return this.o.vardiff === false ? job.networkTarget : targetFromDifficulty(c.diff)
   }
 
+  // Tell the miner its current difficulty (if changed) and record the target we are
+  // now grading against — keeping the previous one so a share found in the brief
+  // window before the miner applies a new diff is still accepted.
+  private tellDifficulty(c: Conn, networkTarget?: bigint) {
+    const target = this.o.vardiff === false ? (networkTarget ?? c.sentShareTarget) : targetFromDifficulty(c.diff)
+    if (target !== c.sentShareTarget) { c.prevShareTarget = c.sentShareTarget || target; c.sentShareTarget = target }
+    if (c.diff !== c.lastDiffSent) { c.send({ id: null, method: 'mining.set_difficulty', params: [c.diff] }); c.lastDiffSent = c.diff }
+  }
+
   private sendJob(c: Conn, t: Template, clean: boolean) {
     const job = this.jobForConn(c, t)
-    if (c.diff !== c.lastDiffSent) { c.send({ id: null, method: 'mining.set_difficulty', params: [c.diff] }); c.lastDiffSent = c.diff }
+    this.tellDifficulty(c, job.networkTarget)
     c.send({ id: null, method: 'mining.notify', params: [
       job.jobId, prevhashToStratum(job.prevHashBE), job.coinb1.toString('hex'), job.coinb2.toString('hex'),
       job.merkleBranch.map(b => b.toString('hex')), hex4(job.versionBE), job.bits, hex4(job.ntime), clean,
@@ -134,7 +145,7 @@ export class StratumServer {
     const targetSpan = (this.o.targetShareSec ?? 8) * (N - 1)
     if (span <= 0) return
     const next = Math.max(0.001, Math.min(c.diff * (targetSpan / span), c.diff * 4, 1e12))
-    if (Math.abs(next - c.diff) / c.diff > 0.2) { c.diff = Number(next.toPrecision(4)); c.lastDiffSent = -1; this.log(`vardiff ${c.worker} → ${c.diff}`) }
+    if (Math.abs(next - c.diff) / c.diff > 0.2) { c.diff = Number(next.toPrecision(4)); this.tellDifficulty(c); this.log(`vardiff ${c.worker} → ${c.diff}`) }
   }
 
   minerStats(): MinerStat[] {
@@ -158,7 +169,7 @@ export class StratumServer {
       versionMask: 0, authorized: false, worker: 'anon', label: '',
       payoutAddr: this.o.defaultAddr, payoutScript: this.o.defaultScript, fallback: true,
       accepted: 0, rejected: 0, bestDiff: 0, recent: [], connectedAt: Date.now(),
-      jobCache: null, lastDiffSent: -1, shareTimes: [],
+      jobCache: null, lastDiffSent: -1, sentShareTarget: 0n, prevShareTarget: 0n, shareTimes: [],
       send: (o: unknown) => { try { sock.write(JSON.stringify(o) + '\n') } catch {} },
     }
     this.conns.add(c)
@@ -189,17 +200,20 @@ export class StratumServer {
         c.send({ id: msg.id, result: true, error: null })
         if (this.o.jm.current) this.sendJob(c, this.o.jm.current, true)
       } else if (msg.method === 'mining.suggest_difficulty') {
-        const d = Number(msg.params?.[0]); if (d > 0) { c.diff = d; c.lastDiffSent = -1 }
+        const d = Number(msg.params?.[0]); if (d > 0) { c.diff = d; this.tellDifficulty(c) }
       } else if (msg.method === 'mining.submit') {
         const [, jobId, en2, ntimeHex, nonceHex, versionBitsHex] = msg.params
         const template = this.recent.get(jobId)
         if (!template) { c.rejected++; c.send({ id: msg.id, result: false, error: [21, 'job not found', null] }); return }
         const job = this.jobForConn(c, template)
-        const shareTarget = this.shareTargetFor(c, job)
+        // grade against the difficulty the miner was actually told, and also accept
+        // the previous one so an in-flight share during a diff change isn't rejected
+        const sent = c.sentShareTarget > 0n ? c.sentShareTarget : this.shareTargetFor(c, job)
+        const graded = c.prevShareTarget > sent ? c.prevShareTarget : sent
         const rolled = versionBitsHex != null
           ? (((job.versionBE & ~c.versionMask) >>> 0) | ((parseInt(versionBitsHex, 16) & c.versionMask) >>> 0)) >>> 0
           : undefined
-        const r = validateShare(job, c.extranonce1, en2, parseInt(ntimeHex, 16), parseInt(nonceHex, 16), shareTarget, rolled)
+        const r = validateShare(job, c.extranonce1, en2, parseInt(ntimeHex, 16), parseInt(nonceHex, 16), graded, rolled)
         if (r.valid) {
           c.accepted++
           const achieved = difficultyFromTarget(r.hashInt)

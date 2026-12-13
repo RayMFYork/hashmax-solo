@@ -36,10 +36,13 @@ export class JobManager {
     private tag = '/HashMax Solo/',
   ) {}
 
-  /** Pull a fresh template and note whether the tip changed. */
+  /** Pull a fresh template and note whether the tip changed. We only mint a NEW job
+   *  (new jobId) when the tip actually changes — otherwise a miner's in-flight job
+   *  would be rotated out from under it and its shares rejected as "job not found". */
   async refresh(): Promise<{ template: Template; newTip: boolean }> {
     const t = await this.rpc.call('getblocktemplate', [{ rules: [] }])
     const newTip = !this.current || this.current.prevHashBE !== t.previousblockhash
+    if (!newTip && this.current) return { template: this.current, newTip: false }
     const txHashesLE = t.transactions.map((x: any) => Buffer.from(x.txid ?? x.hash, 'hex').reverse())
     const branch = coinbaseMerkleBranch([Buffer.alloc(32), ...txHashesLE]) // coinbase-independent
     const template: Template = {
