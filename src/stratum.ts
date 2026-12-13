@@ -247,10 +247,15 @@ export class StratumServer {
 
     sock.on('data', d => {
       buf += d.toString()
+      if (buf.length > 1_000_000) buf = buf.slice(-1_000_000) // guard against a runaway peer
       let i
       while ((i = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1)
-        if (line) handle(JSON.parse(line)).catch(e => this.log('handler error:', (e as Error).message))
+        if (!line) continue
+        let msg: any
+        try { msg = JSON.parse(line) }
+        catch { this.log('ignoring non-JSON line from', c.worker || 'peer', '→', line.slice(0, 60)); continue }
+        handle(msg).catch(e => this.log('handler error:', (e as Error).message))
       }
     })
     sock.on('close', () => this.conns.delete(c))

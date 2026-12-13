@@ -127,4 +127,8 @@ td.n{text-align:right;font-variant-numeric:tabular-nums}td:first-child{font-fami
   console.log(`  fee ${feeBps / 100}% → ${feeAddr} · payout ${payout}`)
 }
 
+// Safety net: a single bad peer or unexpected error must never take mining down.
+process.on('uncaughtException', e => console.error('uncaughtException (continuing):', e))
+process.on('unhandledRejection', e => console.error('unhandledRejection (continuing):', e))
+
 main().catch(e => { console.error('fatal:', e.message); process.exit(1) })
