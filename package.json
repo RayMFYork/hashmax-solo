@@ -1,0 +1,14 @@
+{
+  "name": "hashmax-solo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Clean-room BCH solo-mining stratum server with a 0.5% coinbase fee and HashMaximizer reporting.",
+  "scripts": {
+    "start": "tsx src/server.ts",
+    "selftest": "tsx src/selftest.ts"
+  },
+  "dependencies": {
+    "tsx": "^4.19.2"
+  }
+}
