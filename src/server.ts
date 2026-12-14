@@ -11,8 +11,9 @@
 //   HM_FEE_BPS      50                       fee basis points (50 = 0.50%)
 //   HM_STRATUM_PORT 3334                     stratum listen port
 //   HM_STATUS_PORT  3335                     status web page port
-//   HM_INITIAL_DIFF 1000                     starting share difficulty (vardiff tunes)
+//   HM_INITIAL_DIFF 8192                     starting share difficulty (auto-ramp tunes it)
 //   HM_VARDIFF      1                        1=on, 0=off
+//   HM_TARGET_SHARE_SEC 12                   auto-ramp aim: ~1 advertised share this often
 //   HM_POLL_MS      3000                     template refresh interval
 
 import http from 'node:http'
@@ -114,7 +115,7 @@ tr.off{opacity:.45}
 <div class=row><span class=k>Solo ROI vs MRR rent</span><span class=v id=rentroi>&mdash;</span></div>
 <div class=row><span class=k>Rent for ~63% block (1h)</span><span class=v id=rent63>&mdash;</span></div>
 <div class=row><span class=k>Break&#8209;even rent</span><span class=v id=rentbe>&mdash;</span></div>
-<a class=btn id=rentbtn href="https://www.miningrigrentals.com/rigs/sha256?ref=2755749" target=_blank rel=noopener>SHA&#8209;256 rigs via MRR &rarr;</a>
+<a class=btn id=rentbtn href="https://www.miningrigrentals.com/rigs/sha256ab?ref=2755749" target=_blank rel=noopener>SHA&#8209;256 ASICBoost rigs via MRR &rarr;</a>
 <p class=hint id=rentnote style="margin-top:12px">&mdash;</p>
 </div>
 <h2>Workers</h2>
@@ -190,8 +191,9 @@ async function main() {
   const jm = new JobManager(rpc, feeScript, feeBps)
   const server = new StratumServer({
     rpc, jm, port: stratumPort,
-    initialDiff: Number(env('HM_INITIAL_DIFF', '1000')),
+    initialDiff: Number(env('HM_INITIAL_DIFF', '8192')),
     vardiff: env('HM_VARDIFF', '1') !== '0',
+    targetShareSec: Number(env('HM_TARGET_SHARE_SEC', '12')),
     pollMs: Number(env('HM_POLL_MS', '3000')),
     defaultScript: minerScript, defaultAddr: payout!, resolvePayout,
     onBlock: (h, height, addr) => console.log(`\n  ★★★ BLOCK FOUND @ height ${height} → ${addr}: ${h}\n`),

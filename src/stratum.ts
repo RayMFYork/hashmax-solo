@@ -4,12 +4,20 @@
 // → pay it, otherwise the node's default), so every miner's coinbase pays their own
 // address with our 0.5% fee split.
 //
-// Difficulty: for SOLO mining a share is just a heartbeat — only the network target
-// matters for a block. So instead of a vardiff that fights the miner (and rejects
-// everything it submits below an ever-rising target), we FOLLOW the miner: we accept
-// any genuine share and read the miner's own working difficulty off the shares it
-// sends. Reject rate → ~0, hashrate estimate accurate, and a real protocol mismatch
-// still shows up as rejects (garbage shares).
+// Difficulty has two jobs here, kept separate:
+//   1. ACCEPTANCE (solo): a share is just a heartbeat — only the network target makes a
+//      block. So we never reject a genuine share for being "too easy": acceptShare()
+//      grades against the miner's own observed floor, not an escalating target. Reject
+//      rate → ~0; a real protocol mismatch (garbage header) still shows up as rejects.
+//   2. ADVERTISED difficulty (set_difficulty): this is what the miner mines against and
+//      what a proxy like MiningRigRentals reads to estimate hashrate. If it's far below
+//      the rig (e.g. the default for a 250 TH/s ASIC), the rig floods tiny shares and the
+//      proxy throttles the stream, so its hashrate estimate collapses. So we AUTO-RAMP it:
+//      a rate-based retarget nudges the advertised difficulty toward ~1 share every
+//      TARGET_SHARE_SEC, off whatever start (`d=` password, suggest_difficulty, or the
+//      default). Any rig — a fridge nano or a rented S21 XP — self-tunes in seconds, the
+//      share flood stops, and the proxy's hashrate reads true. `d=` is honored as the
+//      starting point; the ramp only corrects it if the rig wants a different cadence.
 //
 // Stats are aggregated per WORKER (keyed by username) and survive disconnects, so the
 // dashboard can show rolling 5m / 10m / 1h / 24h hashrate and mark a rig online/offline
@@ -27,6 +35,13 @@ const MAX_TARGET = (1n << 256n) - 1n             // so validateShare always retu
 const ACCEPT_FRACTION = 0.1                      // accept shares down to 10% of the miner's own difficulty
 const BUCKET_MS = 60_000                         // one stats bucket per minute
 const KEEP_MIN = 1500                            // keep ~25h of buckets
+const TARGET_SHARE_SEC = 12                      // auto-ramp aim: ~1 share every 12s per conn
+const RETARGET_SHARES = 8                        // retarget after this many shares in a window…
+const RETARGET_MS = 45_000                       // …or this long with ≥2 shares (slow rigs)
+const RETARGET_UP = 16                           // max per-step difficulty increase (ramp off a flood)
+const RETARGET_DOWN = 0.25                       // max per-step difficulty decrease
+const VARDIFF_MIN = 1
+const VARDIFF_MAX = 1e12
 export const WINDOWS: { key: string; sec: number }[] = [
   { key: '5m', sec: 300 }, { key: '10m', sec: 600 }, { key: '1h', sec: 3600 }, { key: '24h', sec: 86400 },
 ]
@@ -52,7 +67,8 @@ export interface StratumOpts {
   port: number
   host?: string
   initialDiff?: number
-  vardiff?: boolean                 // kept for callers; difficulty now follows the miner either way
+  vardiff?: boolean                 // kept for callers; difficulty now auto-ramps either way
+  targetShareSec?: number           // auto-ramp target: ~1 advertised share this often (default 12s)
   pollMs?: number
   defaultScript: Buffer             // payout when a worker name isn't a valid address
   defaultAddr: string
@@ -90,6 +106,8 @@ interface Conn {
   payoutScript: Buffer
   fallback: boolean
   recentAchieved: number[]          // achieved difficulty of recent accepted shares (for acceptance)
+  winStart: number                  // ms: start of the current auto-ramp measurement window
+  winCount: number                  // shares counted in the current window
   jobCache: { jobId: string; job: Job } | null
   lastDiffSent: number
   send: (o: unknown) => void
@@ -128,7 +146,30 @@ export class StratumServer {
     if (this.recent.size > 8) this.recent.delete(this.recent.keys().next().value as string)
   }
 
+  // Rescue a connection whose advertised diff is set so high (e.g. a mistyped d=) that the
+  // rig can't produce a second share to measure a rate from. If a single share has sat alone
+  // past the retarget window, ease the diff down a step; repeat until shares flow and the
+  // normal rate-based ramp takes over. Runs on the poll timer, independent of the node.
+  private sweepDifficulty() {
+    const now = Date.now()
+    for (const c of this.conns) {
+      if (!c.authorized) continue
+      const idle = now - c.winStart
+      // one lone share past the window, OR no share at all for a long while (diff set too
+      // high, or the rig is idle — easing down is harmless and recovers a mistyped d=).
+      const trigger = (c.winCount === 1 && idle >= RETARGET_MS) || (c.winCount === 0 && idle >= 3 * RETARGET_MS)
+      if (!trigger) continue
+      const next = Math.max(VARDIFF_MIN, c.diff * RETARGET_DOWN)
+      c.winStart = now
+      if (next < c.diff) {
+        c.diff = Number(next.toPrecision(4))
+        if (this.o.jm.current) this.sendJob(c, this.o.jm.current, false); else this.sendDifficulty(c)
+      }
+    }
+  }
+
   private async tick() {
+    this.sweepDifficulty()
     const { template, newTip } = await this.o.jm.refresh()
     this.remember(template)
     if (newTip) {
@@ -167,12 +208,28 @@ export class StratumServer {
     ] })
   }
 
-  // The miner's own working difficulty ≈ the minimum achieved difficulty of its shares.
-  private observedDiff(c: Conn): number {
-    if (!c.recentAchieved.length) return 0
-    let m = Infinity
-    for (const d of c.recentAchieved) if (d < m) m = d
-    return m
+  // Auto-ramp the ADVERTISED difficulty toward ~1 share every targetShareSec, measured from
+  // the connection's recent share rate. Starts from whatever diff is in play (d= password,
+  // suggest_difficulty, or the default) and converges in a few steps: off a low-diff flood it
+  // jumps up fast (bounded per step), and a slow rig is eased down. Only the advertised diff
+  // moves — acceptance stays lenient (acceptShare), so this never costs a genuine share.
+  private retarget(c: Conn) {
+    const now = Date.now()
+    if (c.winCount === 0) { c.winStart = now; c.winCount = 1; return }
+    c.winCount++
+    const span = (now - c.winStart) / 1000
+    const enough = c.winCount >= RETARGET_SHARES || (c.winCount >= 2 && span >= RETARGET_MS / 1000)
+    if (!enough) return
+    const target = this.o.targetShareSec ?? TARGET_SHARE_SEC
+    const measured = Math.max(1e-6, span / Math.max(1, c.winCount - 1))   // seconds per share
+    const ratio = Math.min(RETARGET_UP, Math.max(RETARGET_DOWN, target / measured))
+    const next = Math.min(VARDIFF_MAX, Math.max(VARDIFF_MIN, c.diff * ratio))
+    c.winStart = now; c.winCount = 0
+    if (Math.abs(next - c.diff) / c.diff > 0.15) {
+      c.diff = Number(next.toPrecision(4))
+      if (this.o.jm.current) this.sendJob(c, this.o.jm.current, false)
+      else this.sendDifficulty(c)
+    }
   }
 
   private hashrateOver(a: WorkerAgg, windowSec: number): number {
@@ -209,6 +266,22 @@ export class StratumServer {
     return out
   }
 
+  /** Seed a worker's durable counters on boot (from HM), so best-diff and accepted
+   *  totals survive a restart. Only raises values — never lowers a live counter. */
+  seedWorker(worker: string, data: { bestDiff?: number; accepted?: number; rejected?: number; addr?: string }): void {
+    if (!worker) return
+    let a = this.workers.get(worker)
+    if (!a) {
+      a = { worker, label: '', addr: data.addr ?? '', fallback: true, live: 0, accepted: 0, rejected: 0, bestDiff: 0, firstShareAt: 0, lastShareAt: 0, buckets: new Map() }
+      this.workers.set(worker, a)
+    }
+    if (data.bestDiff && data.bestDiff > a.bestDiff) a.bestDiff = data.bestDiff
+    if (data.accepted && data.accepted > a.accepted) a.accepted = data.accepted
+    if (data.rejected && data.rejected > a.rejected) a.rejected = data.rejected
+    if (data.addr && !a.addr) a.addr = data.addr
+    if (data.bestDiff && data.bestDiff > this.bestDiff) this.bestDiff = data.bestDiff
+  }
+
   minerStats(): MinerStat[] {
     const now = Date.now()
     const out: MinerStat[] = []
@@ -226,7 +299,7 @@ export class StratumServer {
       sock, extranonce1: randomBytes(4), diff: this.o.initialDiff ?? 1,
       versionMask: 0, authorized: false, worker: 'anon', label: '',
       payoutAddr: this.o.defaultAddr, payoutScript: this.o.defaultScript, fallback: true,
-      recentAchieved: [], jobCache: null, lastDiffSent: -1,
+      recentAchieved: [], winStart: 0, winCount: 0, jobCache: null, lastDiffSent: -1,
       send: (o: unknown) => { try { sock.write(JSON.stringify(o) + '\n') } catch {} },
     }
     this.conns.add(c)
@@ -258,6 +331,7 @@ export class StratumServer {
         c.label = c.fallback ? c.worker : (c.worker.includes('.') ? c.worker.split('.').slice(1).join('.') : '')
         c.authorized = true
         c.jobCache = null
+        c.winStart = Date.now()           // start the idle clock so a too-high diff can ease down
         this.agg(c).live++
         c.send({ id: msg.id, result: true, error: null })
         if (this.o.jm.current) this.sendJob(c, this.o.jm.current, true)
@@ -284,12 +358,14 @@ export class StratumServer {
           const now = Date.now()
           if (!a.firstShareAt) a.firstShareAt = now
           a.lastShareAt = now
-          const credit = this.observedDiff(c) || achieved
+          // Credit the advertised difficulty per accepted share — the textbook unbiased
+          // pool-hashrate estimator (Σ diff · 2³² / T), and the same quantity MRR reads, so
+          // our dashboard and MRR agree. The auto-ramp keeps this diff matched to the rig.
+          const credit = c.diff
           const minute = Math.floor(now / BUCKET_MS)
           a.buckets.set(minute, (a.buckets.get(minute) ?? 0) + credit)
           for (const k of a.buckets.keys()) if (k < minute - KEEP_MIN) a.buckets.delete(k)
-          const tracked = Number((this.observedDiff(c) || c.diff).toPrecision(3))
-          if (tracked > 0 && Math.abs(tracked - c.diff) / c.diff > 0.3) { c.diff = tracked; this.sendDifficulty(c) }
+          this.retarget(c)
         } else a.rejected++
         c.send({ id: msg.id, result: accept, error: accept ? null : [20, res.reason ?? 'low difficulty share', null] })
         if (accept && res.isBlock && res.header && res.coinbaseRaw) {
