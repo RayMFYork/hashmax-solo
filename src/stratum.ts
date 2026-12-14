@@ -8,8 +8,12 @@
 // matters for a block. So instead of a vardiff that fights the miner (and rejects
 // everything it submits below an ever-rising target), we FOLLOW the miner: we accept
 // any genuine share and read the miner's own working difficulty off the shares it
-// sends. That drives the reject rate to ~0 and makes the hashrate estimate accurate,
-// while a real protocol mismatch still shows up as rejects (garbage shares).
+// sends. Reject rate → ~0, hashrate estimate accurate, and a real protocol mismatch
+// still shows up as rejects (garbage shares).
+//
+// Stats are aggregated per WORKER (keyed by username) and survive disconnects, so the
+// dashboard can show rolling 5m / 10m / 1h / 24h hashrate and mark a rig online/offline
+// instead of flickering a row in and out on every reconnect.
 
 import net from 'node:net'
 import { randomBytes } from 'node:crypto'
@@ -19,15 +23,19 @@ import { validateShare, type Job } from './validator.js'
 import { JobManager, type Template } from './jobmanager.js'
 import { prevhashToStratum, difficultyFromTarget, VERSION_ROLLING_MASK } from './stratum-encoding.js'
 
-const WINDOW_MS = 600_000                        // hashrate / difficulty-tracking window
 const MAX_TARGET = (1n << 256n) - 1n             // so validateShare always returns the hash + isBlock
 const ACCEPT_FRACTION = 0.1                      // accept shares down to 10% of the miner's own difficulty
+const BUCKET_MS = 60_000                         // one stats bucket per minute
+const KEEP_MIN = 1500                            // keep ~25h of buckets
+export const WINDOWS: { key: string; sec: number }[] = [
+  { key: '5m', sec: 300 }, { key: '10m', sec: 600 }, { key: '1h', sec: 3600 }, { key: '24h', sec: 86400 },
+]
 
 /** Follow-the-miner acceptance: accept any block, and any share at/above a floor that
  *  tracks the miner's own working difficulty (the minimum achieved difficulty of its
  *  recent shares). Before any share has landed the floor is ~0, so a genuine share is
- *  accepted and a garbage (mismatched-header) share — whose achieved difficulty is far
- *  below the miner's norm — is rejected. */
+ *  accepted and a garbage (mismatched-header) share — far below the miner's norm — is
+ *  rejected. */
 export function acceptShare(recentAchieved: number[], achieved: number, isBlock: boolean): boolean {
   if (isBlock) return true
   let obs = Infinity
@@ -54,8 +62,18 @@ export interface StratumOpts {
 }
 
 export interface MinerStat {
+  worker: string; label: string; addr: string; fallback: boolean; online: boolean
+  accepted: number; rejected: number; bestDiff: number
+  hashrate: Record<string, number>  // keyed by WINDOWS[].key
+}
+
+// Per-worker aggregate, keyed by worker username; survives reconnects.
+interface WorkerAgg {
   worker: string; label: string; addr: string; fallback: boolean
-  accepted: number; rejected: number; bestDiff: number; diff: number; hashrate: number
+  live: number                       // number of live authorized connections
+  accepted: number; rejected: number; bestDiff: number
+  firstShareAt: number; lastShareAt: number
+  buckets: Map<number, number>       // minute index → summed credited difficulty
 }
 
 const hex4 = (n: number) => Buffer.from([(n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff]).toString('hex')
@@ -71,12 +89,7 @@ interface Conn {
   payoutAddr: string
   payoutScript: Buffer
   fallback: boolean
-  accepted: number
-  rejected: number
-  bestDiff: number
-  recentAchieved: number[]          // achieved difficulty of recent accepted shares
-  recent: { t: number; d: number }[]// (time, credited difficulty) for the hashrate estimate
-  connectedAt: number
+  recentAchieved: number[]          // achieved difficulty of recent accepted shares (for acceptance)
   jobCache: { jobId: string; job: Job } | null
   lastDiffSent: number
   send: (o: unknown) => void
@@ -86,6 +99,7 @@ export class StratumServer {
   private server: net.Server
   private conns = new Set<Conn>()
   private recent = new Map<string, Template>() // jobId → template (small window)
+  private workers = new Map<string, WorkerAgg>() // worker username → aggregate
   private timer: NodeJS.Timeout | null = null
   bestDiff = 0
   blocksFound = 0
@@ -123,6 +137,16 @@ export class StratumServer {
     }
   }
 
+  private agg(c: Conn): WorkerAgg {
+    let a = this.workers.get(c.worker)
+    if (!a) {
+      a = { worker: c.worker, label: c.label, addr: c.payoutAddr, fallback: c.fallback, live: 0, accepted: 0, rejected: 0, bestDiff: 0, firstShareAt: 0, lastShareAt: 0, buckets: new Map() }
+      this.workers.set(c.worker, a)
+    }
+    a.label = c.label; a.addr = c.payoutAddr; a.fallback = c.fallback
+    return a
+  }
+
   private jobForConn(c: Conn, t: Template): Job {
     if (c.jobCache?.jobId === t.jobId) return c.jobCache.job
     const job = this.o.jm.jobFor(t, c.payoutScript ?? this.o.defaultScript)
@@ -143,8 +167,7 @@ export class StratumServer {
     ] })
   }
 
-  // Read the miner's own working difficulty from its recent shares (their minimum
-  // achieved difficulty ≈ the threshold the miner submits at) and report that.
+  // The miner's own working difficulty ≈ the minimum achieved difficulty of its shares.
   private observedDiff(c: Conn): number {
     if (!c.recentAchieved.length) return 0
     let m = Infinity
@@ -152,19 +175,50 @@ export class StratumServer {
     return m
   }
 
+  private hashrateOver(a: WorkerAgg, windowSec: number): number {
+    if (!a.firstShareAt) return 0
+    const now = Date.now()
+    const nowMin = Math.floor(now / BUCKET_MS)
+    const minMinute = nowMin - Math.ceil(windowSec / 60) + 1
+    let sum = 0
+    for (const [k, v] of a.buckets) if (k >= minMinute) sum += v
+    const elapsed = Math.min(windowSec, Math.max(30, (now - a.firstShareAt) / 1000))
+    return sum * 2 ** 32 / elapsed
+  }
+
+  /** Current total pool hashrate over a window (sum across workers). */
+  totalHashrate(windowSec: number): number {
+    let s = 0
+    for (const a of this.workers.values()) s += this.hashrateOver(a, windowSec)
+    return s
+  }
+
+  /** Total pool hashrate sampled into `count` buckets of `bucketSec` each, oldest→newest,
+   *  for the 24h line graph. */
+  hashrateSeries(bucketSec: number, count: number): number[] {
+    const nowMin = Math.floor(Date.now() / BUCKET_MS)
+    const per = Math.max(1, Math.round(bucketSec / 60))
+    const out: number[] = []
+    for (let b = count - 1; b >= 0; b--) {
+      const endMin = nowMin - b * per
+      const startMin = endMin - per + 1
+      let sum = 0
+      for (const a of this.workers.values()) for (const [k, v] of a.buckets) if (k >= startMin && k <= endMin) sum += v
+      out.push(sum * 2 ** 32 / bucketSec)
+    }
+    return out
+  }
+
   minerStats(): MinerStat[] {
     const now = Date.now()
-    return [...this.conns].filter(c => c.authorized).map(c => {
-      const cut = now - WINDOW_MS
-      const recent = c.recent.filter(s => s.t >= cut)
-      const windowStart = Math.max(cut, c.connectedAt)
-      const elapsed = Math.max(1, (now - windowStart) / 1000)
-      const hashrate = recent.reduce((a, s) => a + s.d, 0) * 2 ** 32 / elapsed
-      return {
-        worker: c.worker, label: c.label, addr: c.payoutAddr, fallback: c.fallback,
-        accepted: c.accepted, rejected: c.rejected, bestDiff: c.bestDiff, diff: c.diff, hashrate,
-      }
-    })
+    const out: MinerStat[] = []
+    for (const a of this.workers.values()) {
+      if (a.live === 0 && a.lastShareAt && now - a.lastShareAt > 86400_000) continue // drop >24h idle
+      const hashrate: Record<string, number> = {}
+      for (const w of WINDOWS) hashrate[w.key] = this.hashrateOver(a, w.sec)
+      out.push({ worker: a.worker, label: a.label, addr: a.addr, fallback: a.fallback, online: a.live > 0, accepted: a.accepted, rejected: a.rejected, bestDiff: a.bestDiff, hashrate })
+    }
+    return out.sort((x, y) => (Number(y.online) - Number(x.online)) || (y.hashrate['5m'] - x.hashrate['5m']))
   }
 
   private onConn(sock: net.Socket) {
@@ -172,8 +226,7 @@ export class StratumServer {
       sock, extranonce1: randomBytes(4), diff: this.o.initialDiff ?? 1,
       versionMask: 0, authorized: false, worker: 'anon', label: '',
       payoutAddr: this.o.defaultAddr, payoutScript: this.o.defaultScript, fallback: true,
-      accepted: 0, rejected: 0, bestDiff: 0, recentAchieved: [], recent: [], connectedAt: Date.now(),
-      jobCache: null, lastDiffSent: -1,
+      recentAchieved: [], jobCache: null, lastDiffSent: -1,
       send: (o: unknown) => { try { sock.write(JSON.stringify(o) + '\n') } catch {} },
     }
     this.conns.add(c)
@@ -201,6 +254,7 @@ export class StratumServer {
         c.label = c.fallback ? c.worker : (c.worker.includes('.') ? c.worker.split('.').slice(1).join('.') : '')
         c.authorized = true
         c.jobCache = null
+        this.agg(c).live++
         c.send({ id: msg.id, result: true, error: null })
         if (this.o.jm.current) this.sendJob(c, this.o.jm.current, true)
       } else if (msg.method === 'mining.suggest_difficulty') {
@@ -208,32 +262,31 @@ export class StratumServer {
       } else if (msg.method === 'mining.submit') {
         const [, jobId, en2, ntimeHex, nonceHex, versionBitsHex] = msg.params
         const template = this.recent.get(jobId)
-        if (!template) { c.rejected++; c.send({ id: msg.id, result: false, error: [21, 'job not found', null] }); return }
+        if (!template) { if (c.authorized) this.agg(c).rejected++; c.send({ id: msg.id, result: false, error: [21, 'job not found', null] }); return }
         const job = this.jobForConn(c, template)
         const rolled = versionBitsHex != null
           ? (((job.versionBE & ~c.versionMask) >>> 0) | ((parseInt(versionBitsHex, 16) & c.versionMask) >>> 0)) >>> 0
           : undefined
-        // MAX_TARGET → validateShare always returns the hash + whether it's a block
         const res = validateShare(job, c.extranonce1, en2, parseInt(ntimeHex, 16), parseInt(nonceHex, 16), MAX_TARGET, rolled)
         const achieved = res.hashInt > 0n ? difficultyFromTarget(res.hashInt) : Number.MAX_VALUE
-        // Accept any block, and any share at/above a floor that tracks the miner's own
-        // difficulty. Before any share has landed the floor is tiny, so a genuine share
-        // is accepted and a garbage (mismatched-header) share is not.
         const accept = acceptShare(c.recentAchieved, achieved, res.isBlock)
+        const a = this.agg(c)
         if (accept) {
-          c.accepted++
+          a.accepted++
           c.recentAchieved.push(achieved)
           if (c.recentAchieved.length > 40) c.recentAchieved.shift()
-          if (achieved > c.bestDiff) c.bestDiff = achieved
+          if (achieved > a.bestDiff) a.bestDiff = achieved
           if (achieved > this.bestDiff) this.bestDiff = achieved
           const now = Date.now()
+          if (!a.firstShareAt) a.firstShareAt = now
+          a.lastShareAt = now
           const credit = this.observedDiff(c) || achieved
-          c.recent.push({ t: now, d: credit })
-          const cut = now - WINDOW_MS
-          while (c.recent.length && c.recent[0].t < cut) c.recent.shift()
+          const minute = Math.floor(now / BUCKET_MS)
+          a.buckets.set(minute, (a.buckets.get(minute) ?? 0) + credit)
+          for (const k of a.buckets.keys()) if (k < minute - KEEP_MIN) a.buckets.delete(k)
           const tracked = Number((this.observedDiff(c) || c.diff).toPrecision(3))
           if (tracked > 0 && Math.abs(tracked - c.diff) / c.diff > 0.3) { c.diff = tracked; this.sendDifficulty(c) }
-        } else c.rejected++
+        } else a.rejected++
         c.send({ id: msg.id, result: accept, error: accept ? null : [20, res.reason ?? 'low difficulty share', null] })
         if (accept && res.isBlock && res.header && res.coinbaseRaw) {
           const hex = serializeBlock(res.header, res.coinbaseRaw, job.txsHex)
@@ -258,7 +311,10 @@ export class StratumServer {
         handle(msg).catch(e => this.log('handler error:', (e as Error).message))
       }
     })
-    sock.on('close', () => this.conns.delete(c))
+    sock.on('close', () => {
+      this.conns.delete(c)
+      if (c.authorized) { const a = this.workers.get(c.worker); if (a) a.live = Math.max(0, a.live - 1) }
+    })
     sock.on('error', () => {})
   }
 }

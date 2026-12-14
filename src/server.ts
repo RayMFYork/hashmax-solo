@@ -38,6 +38,122 @@ async function retry<T>(label: string, fn: () => Promise<T>): Promise<T> {
   }
 }
 
+const STATUS_PAGE = `<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>HashMax Solo</title><style>
+:root{--bg:#03110c;--grid:rgba(53,255,176,.08);--line:rgba(53,255,176,.2);--ph:#35ffb0;--ph2:#27e0ff;--dim:#5e9281;--txt:#c6ffe9;--warn:#ffcf5c}
+*{box-sizing:border-box}
+body{margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;min-height:100vh;color:var(--txt);
+background:radial-gradient(1200px 600px at 82% -12%,rgba(39,224,255,.09),transparent 60%),radial-gradient(900px 520px at 8% 112%,rgba(53,255,176,.09),transparent 60%),var(--bg);background-attachment:fixed}
+.wrap{max-width:920px;margin:0 auto;padding:26px 16px 70px}
+.top{display:flex;align-items:center;gap:18px;margin-bottom:6px}
+h1{font-size:21px;letter-spacing:.16em;color:var(--ph);text-shadow:0 0 16px rgba(53,255,176,.45);margin:0;text-transform:uppercase}
+.sub{color:var(--dim);font-size:11px;letter-spacing:.26em;text-transform:uppercase;margin-top:3px}
+.radar{position:relative;width:56px;height:56px;border-radius:50%;flex:none;border:1px solid var(--line);overflow:hidden;background:radial-gradient(circle,rgba(53,255,176,.08),transparent 72%)}
+.radar::before,.radar::after{content:"";position:absolute;border-radius:50%;border:1px solid var(--grid)}
+.radar::before{inset:9px}.radar::after{inset:20px}
+.sweep{position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 0deg,rgba(53,255,176,.6),rgba(53,255,176,0) 38%);animation:spin 3.4s linear infinite}
+.cross{position:absolute;background:var(--grid)}.cross.h{left:0;right:0;top:50%;height:1px}.cross.v{top:0;bottom:0;left:50%;width:1px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.panel{border:1px solid var(--line);border-radius:12px;background:linear-gradient(180deg,rgba(53,255,176,.035),transparent);box-shadow:inset 0 0 50px rgba(53,255,176,.04);padding:2px 18px;margin:20px 0}
+.row{display:flex;justify-content:space-between;align-items:center;padding:11px 0;border-bottom:1px solid var(--grid)}
+.row:last-child{border-bottom:none}
+.k{color:var(--dim);letter-spacing:.07em;font-size:13px}
+.v{color:#eafff6;font-weight:600;font-variant-numeric:tabular-nums}
+.pill{border:1px solid;border-radius:999px;padding:3px 12px;font-size:12px;letter-spacing:.12em;text-transform:uppercase}
+.ok{color:var(--ph);border-color:var(--ph);box-shadow:0 0 12px rgba(53,255,176,.3)}
+.wait{color:var(--warn);border-color:var(--warn)}
+h2{color:var(--ph2);font-size:12px;letter-spacing:.2em;text-transform:uppercase;margin:26px 0 8px;opacity:.85}
+.tbl{width:100%;overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13px;min-width:660px}
+th{text-align:right;color:var(--dim);font-weight:500;letter-spacing:.05em;padding:8px;border-bottom:1px solid var(--line);font-size:11px;text-transform:uppercase}
+th:first-child,th:nth-child(2){text-align:left}
+td{padding:10px 8px;border-bottom:1px solid var(--grid);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td:first-child,td:nth-child(2){text-align:left}
+td.worker{color:#eafff6}td.addr{color:var(--dim);font-size:12px}
+tr.off{opacity:.45}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:9px;vertical-align:middle}
+.live{background:var(--ph);box-shadow:0 0 9px var(--ph);animation:pulse 1.7s ease-in-out infinite}
+.dead{background:#374a43}
+@keyframes pulse{50%{opacity:.35}}
+.tag{border:1px solid var(--grid);color:var(--dim);border-radius:4px;padding:0 5px;font-size:10px}
+.hint{color:var(--dim);font-size:12px;margin-top:16px;line-height:1.7}.hint b{color:var(--ph)}
+.empty{text-align:center;color:var(--dim);padding:20px}
+.hero{display:flex;flex-direction:column;gap:12px}
+.herotop{display:flex;justify-content:space-between;align-items:flex-end}
+.big{font-size:30px;color:#eafff6;font-weight:700;letter-spacing:.02em;text-shadow:0 0 18px rgba(53,255,176,.35)}
+.biglbl{color:var(--dim);font-size:11px;letter-spacing:.14em;text-transform:uppercase;margin-top:3px}
+.g24lbl{color:var(--ph2);font-size:11px;letter-spacing:.24em}
+.graph{width:100%;height:120px;display:block;filter:drop-shadow(0 0 6px rgba(53,255,176,.22))}
+.gbase{stroke:var(--grid);stroke-width:1}
+.btn{display:inline-block;margin-top:10px;background:linear-gradient(180deg,rgba(53,255,176,.2),rgba(53,255,176,.06));border:1px solid var(--ph);color:var(--ph);border-radius:10px;padding:9px 16px;font:inherit;font-size:13px;letter-spacing:.06em;text-transform:uppercase;text-decoration:none;text-shadow:0 0 8px rgba(53,255,176,.4)}
+.btn:hover{background:linear-gradient(180deg,rgba(53,255,176,.32),rgba(53,255,176,.1))}
+</style></head><body><div class=wrap>
+<div class=top><div class=radar><div class=cross h></div><div class=cross v></div><div class=sweep></div></div>
+<div><h1>HashMax Solo</h1><div class=sub id=sub>solo bitcoin cash &middot; live</div></div></div>
+<div class="panel hero">
+<div class=herotop><div><div class=big id=poolhr>&mdash;</div><div class=biglbl>Pool hashrate &middot; 10m avg</div></div><div class=g24lbl>24H</div></div>
+<svg class=graph id=graph viewBox="0 0 640 120" preserveAspectRatio=none>
+<defs><linearGradient id=gfill x1=0 y1=0 x2=0 y2=1><stop offset=0 stop-color="#35ffb0" stop-opacity=.35></stop><stop offset=1 stop-color="#35ffb0" stop-opacity=0></stop></linearGradient></defs>
+<line class=gbase x1=0 y1=119 x2=640 y2=119></line>
+<path id=garea fill="url(#gfill)"></path><path id=gline fill=none stroke="#35ffb0" stroke-width=1.6 stroke-linejoin=round></path>
+</svg></div>
+<div class=panel>
+<div class=row><span class=k>Status</span><span id=status class="pill wait">booting</span></div>
+<div class=row><span class=k>Node</span><span class=v id=node>&mdash;</span></div>
+<div class=row><span class=k>Current job height</span><span class=v id=job>&mdash;</span></div>
+<div class=row><span class=k>Network difficulty</span><span class=v id=netdiff>&mdash;</span></div>
+<div class=row><span class=k>Network hashrate</span><span class=v id=nethr>&mdash;</span></div>
+<div class=row><span class=k>Miners online</span><span class=v id=miners>&mdash;</span></div>
+<div class=row><span class=k>Best share difficulty</span><span class=v id=best>&mdash;</span></div>
+<div class=row><span class=k>Blocks found</span><span class=v id=blocks>&mdash;</span></div>
+<div class=row><span class=k>Fee</span><span class=v id=fee>&mdash;</span></div>
+</div>
+<h2>Rent to block</h2>
+<div class=panel>
+<div class=row><span class=k>Signal</span><span id=rentverdict class="pill wait">&mdash;</span></div>
+<div class=row><span class=k>Solo ROI vs MRR rent</span><span class=v id=rentroi>&mdash;</span></div>
+<div class=row><span class=k>Rent for ~63% block (1h)</span><span class=v id=rent63>&mdash;</span></div>
+<div class=row><span class=k>Break&#8209;even rent</span><span class=v id=rentbe>&mdash;</span></div>
+<a class=btn id=rentbtn href="https://www.miningrigrentals.com/rigs/sha256?ref=2755749" target=_blank rel=noopener>SHA&#8209;256 rigs via MRR &rarr;</a>
+<p class=hint id=rentnote style="margin-top:12px">&mdash;</p>
+</div>
+<h2>Workers</h2>
+<div class=tbl><table><thead><tr><th>Worker</th><th>Address</th><th>5m</th><th>10m</th><th>1h</th><th>24h</th><th>Acc</th><th>Rej</th><th>Best</th></tr></thead>
+<tbody id=rows><tr><td class=empty colspan=9>scanning for miners&hellip;</td></tr></tbody></table></div>
+<p class=hint id=hint>&mdash;</p>
+</div><script>
+(function(){
+function fh(h){if(!h||!isFinite(h))return '—';var u=['H/s','kH/s','MH/s','GH/s','TH/s','PH/s','EH/s'],i=0;while(h>=1000&&i<u.length-1){h/=1000;i++}return h.toFixed(2)+' '+u[i]}
+function fd(d){if(!d||!isFinite(d))return '—';var u=['','k','M','G','T','P','E'],i=0;while(d>=1000&&i<u.length-1){d/=1000;i++}return d.toFixed(2)+u[i]}
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function sa(a){var b=String(a).replace(/^bitcoincash:/,'');return b.length>20?b.slice(0,10)+'…'+b.slice(-6):b}
+function t(id,v){var e=document.getElementById(id);if(e)e.textContent=v}
+function drawGraph(s){var area=document.getElementById('garea'),line=document.getElementById('gline');if(!area||!line)return;if(!s||s.length<2){area.setAttribute('d','');line.setAttribute('d','');return}var W=640,H=120,p=5,max=0,i;for(i=0;i<s.length;i++)if(s[i]>max)max=s[i];if(max<=0)max=1;var n=s.length,step=(W-p*2)/(n-1),pts=[];for(i=0;i<n;i++)pts.push([p+i*step,H-p-(s[i]/max)*(H-p*2)]);var d='M'+pts.map(function(q){return q[0].toFixed(1)+' '+q[1].toFixed(1)}).join(' L');line.setAttribute('d',d);area.setAttribute('d',d+' L'+(W-p).toFixed(1)+' '+(H-p)+' L'+p+' '+(H-p)+' Z')}
+function render(d){
+var st=document.getElementById('status');st.textContent=d.status;st.className='pill '+(d.status==='mining-ready'?'ok':'wait');
+t('node',d.chain+' · height '+d.height+(d.synced?'':' (syncing…)'));
+t('job',d.jobHeight==null?'—':d.jobHeight);
+t('miners',d.miners);t('best',fd(d.bestDiff));t('blocks',d.blocks);t('fee',d.feePct+'%');
+t('poolhr',fh(d.poolHashrate));t('netdiff',fd(d.difficulty));t('nethr',fh(d.netHashrate));drawGraph(d.series);
+document.getElementById('hint').innerHTML='Point miners at <b>stratum+tcp://'+esc(location.hostname)+':'+d.stratumPort+'</b> — set the worker username to a BCH address to be paid there (minus the '+d.feePct+'% fee); anything else pays the node default address.';
+var rs=d.rentSignal,rv=document.getElementById('rentverdict');
+if(rs&&rs.ok){var green=rs.verdict==='rent';rv.textContent=green?'RENT NOW':(rs.verdict==='skip'?'HOLD':'MARGINAL');rv.className='pill '+(green?'ok':'wait');
+t('rentroi',rs.roi_pct==null?'—':(rs.roi_pct>0?'+':'')+Number(rs.roi_pct).toFixed(1)+'%');
+var r1=rs.rent_hashrate_ph&&rs.rent_hashrate_ph['1h']?rs.rent_hashrate_ph['1h'].p63:null;t('rent63',r1?fh(r1*1e15):'—');
+t('rentbe',rs.breakeven_btc_per_ph_day==null?'—':Number(rs.breakeven_btc_per_ph_day).toFixed(6)+' BTC/PH·day');
+document.getElementById('rentnote').textContent=green?'BCH is +EV to rent right now — rent SHA-256 and point a rig at your node for a real block shot.':'Not +EV at the current MRR rate. The alert fires the moment BCH difficulty dips into profit.';
+}else if(rv){rv.textContent='—';rv.className='pill wait'}
+var rows=document.getElementById('rows');
+if(!d.workers||!d.workers.length){rows.innerHTML='<tr><td class=empty colspan=9>scanning for miners…</td></tr>';return}
+rows.innerHTML=d.workers.map(function(s){var h=s.hashrate||{};
+return '<tr class="'+(s.online?'on':'off')+'"><td class=worker><span class="dot '+(s.online?'live':'dead')+'"></span>'+esc(s.label||sa(s.addr))+'</td>'
++'<td class=addr title="'+esc(s.addr)+'">'+esc(sa(s.addr))+(s.fallback?' <span class=tag>default</span>':'')+'</td>'
++'<td>'+fh(h['5m'])+'</td><td>'+fh(h['10m'])+'</td><td>'+fh(h['1h'])+'</td><td>'+fh(h['24h'])+'</td>'
++'<td>'+s.accepted+'</td><td>'+s.rejected+'</td><td>'+fd(s.bestDiff)+'</td></tr>'}).join('')}
+function tick(){fetch('stats.json',{cache:'no-store'}).then(function(r){return r.json()}).then(render).catch(function(){})}
+tick();setInterval(tick,3000)})();
+</script></body></html>`
+
 async function main() {
   const payout = env('HM_PAYOUT'); const feeAddr = env('HM_FEE_ADDR')
   if (!payout || !feeAddr) throw new Error('set HM_PAYOUT and HM_FEE_ADDR')
@@ -82,45 +198,49 @@ async function main() {
   })
   await server.start()
 
-  // status page for the Umbrel tile
-  const esc = (s: unknown) => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]!))
-  const fmtHash = (h: number) => { if (!h || !isFinite(h)) return '—'; const u = ['H/s', 'kH/s', 'MH/s', 'GH/s', 'TH/s', 'PH/s', 'EH/s']; let i = 0; while (h >= 1000 && i < u.length - 1) { h /= 1000; i++ } return `${h.toFixed(2)} ${u[i]}` }
-  const fmtDiff = (d: number) => { if (!d || !isFinite(d)) return '—'; const u = ['', 'k', 'M', 'G', 'T', 'P', 'E']; let i = 0; while (d >= 1000 && i < u.length - 1) { d /= 1000; i++ } return `${d.toFixed(2)}${u[i]}` }
-  const shortAddr = (a: string) => { const b = a.replace(/^bitcoincash:/, ''); return b.length > 22 ? b.slice(0, 12) + '…' + b.slice(-6) : b }
+  // One source of truth: pull HM's BCH rent-to-block signal every minute (cached) so the
+  // dashboard shows the exact same verdict HM computes for the RentToMine board.
+  let rentSignal: unknown = null
+  const signalUrl = env('HM_SIGNAL_URL', 'https://rayyork.com/api/bch/rent-signal')!
+  const pullSignal = async () => {
+    try { const r = await fetch(signalUrl, { signal: AbortSignal.timeout(8000) }); if (r.ok) rentSignal = await r.json() } catch {}
+  }
+  pullSignal(); setInterval(pullSignal, 60_000)
 
+  // status page — a live, sonar-styled dashboard. The HTML shell is static; it polls
+  // /stats.json and re-renders, so rigs don't flicker on every reload.
   http.createServer(async (req, res) => {
-    let node = 'unreachable', synced = false, height = 0
-    try {
-      const i = await rpc.call('getblockchaininfo')
-      node = i.chain; height = i.blocks; synced = i.initialblockdownload === false && i.verificationprogress > 0.9999
-    } catch {}
-    const ready = synced && server.currentHeight != null
-    const host = (req.headers.host || '').split(':')[0] || '&lt;this-umbrel-ip&gt;'
-    const stats = server.minerStats().sort((a, b) => b.hashrate - a.hashrate)
-    const rows = stats.length
-      ? stats.map(s => `<tr><td title="${esc(s.addr)}">${esc(shortAddr(s.addr))}${s.fallback ? ' <span class=tag>default</span>' : ''}</td><td>${esc(s.label || '—')}</td><td class=n>${fmtHash(s.hashrate)}</td><td class=n>${s.accepted}</td><td class=n>${s.rejected}</td><td class=n>${fmtDiff(s.bestDiff)}</td></tr>`).join('')
-      : `<tr><td colspan=6 class=k style="text-align:center;padding:16px 0">no workers connected yet</td></tr>`
+    const path = (req.url || '/').split('?')[0]
+    if (path.endsWith('/stats.json')) {
+      let chain = 'unreachable', synced = false, height = 0, difficulty = 0
+      try {
+        const i = await rpc.call('getblockchaininfo')
+        chain = i.chain; height = i.blocks; difficulty = Number(i.difficulty) || 0
+        synced = i.initialblockdownload === false && i.verificationprogress > 0.9999
+      } catch {}
+      const ready = synced && server.currentHeight != null
+      const data = {
+        status: ready ? 'mining-ready' : (synced ? 'starting' : 'node syncing'),
+        chain, height, synced,
+        jobHeight: server.currentHeight,
+        difficulty,
+        netHashrate: difficulty * 2 ** 32 / 600,      // BCH 10-min target spacing
+        poolHashrate: server.totalHashrate(600),
+        series: server.hashrateSeries(1800, 48),       // 24h at 30-min resolution
+        miners: server.minerCount,
+        bestDiff: server.bestDifficulty,
+        blocks: server.blocksFound,
+        feePct: feeBps / 100,
+        stratumPort,
+        workers: server.minerStats(),
+        rentSignal,
+      }
+      res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      res.end(JSON.stringify(data))
+      return
+    }
     res.writeHead(200, { 'content-type': 'text/html' })
-    res.end(`<!doctype html><html><head><meta charset=utf-8><meta http-equiv=refresh content=5><meta name=viewport content="width=device-width,initial-scale=1">
-<title>HashMax Solo</title><style>body{font-family:system-ui;background:#0b0b0f;color:#e8e8ea;max-width:760px;margin:40px auto;padding:0 16px}
-h1{color:#f7931a}.k{color:#888}.v{color:#fff;font-weight:600}.row{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #222}
-.pill{border-radius:999px;padding:2px 10px;font-size:13px}.ok{background:#16351f;color:#4ade80}.wait{background:#3a2f16;color:#fbbf24}
-h2{color:#aaa;font-size:15px;margin:28px 0 8px}table{width:100%;border-collapse:collapse;font-size:14px}
-th{text-align:left;color:#777;font-weight:500;padding:6px 8px;border-bottom:1px solid #222}td{padding:8px;border-bottom:1px solid #161616}
-td.n{text-align:right;font-variant-numeric:tabular-nums}td:first-child{font-family:ui-monospace,monospace;color:#e8e8ea}
-.tag{background:#222;color:#999;border-radius:4px;padding:1px 5px;font-size:11px}.hint{color:#666;font-size:13px;margin-top:10px}</style></head>
-<body><h1>⛏ HashMax Solo</h1>
-<div class=row><span class=k>Status</span><span class="pill ${ready ? 'ok' : 'wait'}">${ready ? 'mining-ready' : (synced ? 'starting' : 'node syncing')}</span></div>
-<div class=row><span class=k>Node</span><span class=v>${esc(node)} · height ${height}${synced ? '' : ' (syncing…)'}</span></div>
-<div class=row><span class=k>Miners connected</span><span class=v>${server.minerCount}</span></div>
-<div class=row><span class=k>Current job height</span><span class=v>${server.currentHeight ?? '—'}</span></div>
-<div class=row><span class=k>Best share difficulty</span><span class=v>${fmtDiff(server.bestDifficulty)}</span></div>
-<div class=row><span class=k>Blocks found</span><span class=v>${server.blocksFound}</span></div>
-<div class=row><span class=k>Fee</span><span class=v>${feeBps / 100}%</span></div>
-<h2>Workers</h2>
-<table><thead><tr><th>Address</th><th>Worker</th><th>Hashrate</th><th>Accepted</th><th>Rejected</th><th>Best diff</th></tr></thead><tbody>${rows}</tbody></table>
-<p class=hint>Point miners at <b>stratum+tcp://${host}:${stratumPort}</b> — set the worker username to a BCH address to be paid there (minus the ${feeBps / 100}% fee); anything else is paid to the node's default address.</p>
-</body></html>`)
+    res.end(STATUS_PAGE)
   }).listen(statusPort, '0.0.0.0')
 
   console.log(`HashMax Solo running · stratum :${stratumPort} · status :${statusPort}`)
