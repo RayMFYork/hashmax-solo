@@ -1,3 +1,4 @@
+// @ts-nocheck — Playwright harness: loaded from the global install via require at runtime (tsx).
 // sort-check.ts — render the real STATUS_PAGE with mock stats, click column headers, and
 // confirm the Workers table re-sorts. No node/miners needed: we serve the page + a mock
 // /stats.json and drive it with Playwright.

@@ -15,6 +15,10 @@
 //   HM_VARDIFF      1                        1=on, 0=off
 //   HM_TARGET_SHARE_SEC 12                   auto-ramp aim: ~1 advertised share this often
 //   HM_POLL_MS      3000                     template refresh interval
+//   HM_REPORT_URL   https://rayyork.com/api/bch/report   durable stats ingest (HM)
+//   HM_REPORT_SECRET                         shared bearer secret; set = reporting ON
+//   HM_INSTANCE_ID  hashmax-solo-1           stable id for this instance's rows
+//   HM_MINING_URL   https://rayyork.com/api/bch/mining   network mining stats (trends+blocks)
 
 import http from 'node:http'
 import { RpcClient } from './rpc.js'
@@ -119,6 +123,21 @@ tr.off{opacity:.45}
 <a class=btn id=rentbtn href="https://www.miningrigrentals.com/rigs/sha256ab?ref=2755749" target=_blank rel=noopener>SHA&#8209;256 ASICBoost rigs via MRR &rarr;</a>
 <p class=hint id=rentnote style="margin-top:12px">&mdash;</p>
 </div>
+<h2>Network</h2>
+<div class="panel hero">
+<div class=herotop><div><div class=big id=mdiff>&mdash;</div><div class=biglbl>Difficulty</div></div>
+<div style="text-align:right"><div class=big id=mhr style="color:var(--ph2)">&mdash;</div><div class=biglbl>Network hashrate</div></div></div>
+<svg class=graph id=mgraph viewBox="0 0 640 120" preserveAspectRatio=none>
+<defs><linearGradient id=mfill x1=0 y1=0 x2=0 y2=1><stop offset=0 stop-color="#27e0ff" stop-opacity=.3></stop><stop offset=1 stop-color="#27e0ff" stop-opacity=0></stop></linearGradient></defs>
+<line class=gbase x1=0 y1=119 x2=640 y2=119></line>
+<path id=marea fill="url(#mfill)"></path><path id=mline fill=none stroke="#27e0ff" stroke-width=1.6 stroke-linejoin=round></path>
+</svg>
+<div class=row style="border-top:1px solid var(--grid)"><span class=k>Difficulty &amp; hashrate trend</span><span class=v style="color:var(--dim);font-weight:400" id=mwin>last 100 blocks</span></div>
+<div class=row><span class=k>Avg block time</span><span class=v id=mblk>&mdash;</span></div>
+</div>
+<h2>Recent blocks</h2>
+<div class=tbl><table><thead><tr><th>Height</th><th>Pool</th><th>Txs</th><th>Reward</th><th>Age</th></tr></thead>
+<tbody id=blkrows><tr><td class=empty colspan=5>loading network blocks&hellip;</td></tr></tbody></table></div>
 <h2>Workers</h2>
 <div class=tbl><table><thead><tr><th data-sort=label>Worker</th><th data-sort=addr>Address</th><th data-sort=h5>5m</th><th data-sort=h10>10m</th><th data-sort=h1h>1h</th><th data-sort=h24>24h</th><th data-sort=accepted>Acc</th><th data-sort=rejected>Rej</th><th data-sort=bestDiff>Best</th></tr></thead>
 <tbody id=rows><tr><td class=empty colspan=9>scanning for miners&hellip;</td></tr></tbody></table></div>
@@ -130,7 +149,9 @@ function fd(d){if(!d||!isFinite(d))return '—';var u=['','k','M','G','T','P','E
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function sa(a){var b=String(a).replace(/^bitcoincash:/,'');return b.length>20?b.slice(0,10)+'…'+b.slice(-6):b}
 function t(id,v){var e=document.getElementById(id);if(e)e.textContent=v}
-function drawGraph(s){var area=document.getElementById('garea'),line=document.getElementById('gline');if(!area||!line)return;if(!s||s.length<2){area.setAttribute('d','');line.setAttribute('d','');return}var W=640,H=120,p=5,max=0,i;for(i=0;i<s.length;i++)if(s[i]>max)max=s[i];if(max<=0)max=1;var n=s.length,step=(W-p*2)/(n-1),pts=[];for(i=0;i<n;i++)pts.push([p+i*step,H-p-(s[i]/max)*(H-p*2)]);var d='M'+pts.map(function(q){return q[0].toFixed(1)+' '+q[1].toFixed(1)}).join(' L');line.setAttribute('d',d);area.setAttribute('d',d+' L'+(W-p).toFixed(1)+' '+(H-p)+' L'+p+' '+(H-p)+' Z')}
+function drawPath(areaId,lineId,s,fit){var area=document.getElementById(areaId),line=document.getElementById(lineId);if(!area||!line)return;if(!s||s.length<2){area.setAttribute('d','');line.setAttribute('d','');return}var W=640,H=120,p=5,min=Infinity,max=-Infinity,i;for(i=0;i<s.length;i++){if(s[i]<min)min=s[i];if(s[i]>max)max=s[i]}if(!fit)min=0;var rng=max-min;if(rng<=0){min=0;rng=max||1}var n=s.length,step=(W-p*2)/(n-1),pts=[];for(i=0;i<n;i++)pts.push([p+i*step,H-p-((s[i]-min)/rng)*(H-p*2)]);var d='M'+pts.map(function(q){return q[0].toFixed(1)+' '+q[1].toFixed(1)}).join(' L');line.setAttribute('d',d);area.setAttribute('d',d+' L'+(W-p).toFixed(1)+' '+(H-p)+' L'+p+' '+(H-p)+' Z')}
+function drawGraph(s){drawPath('garea','gline',s,false)}
+function age(ts){var s=Date.now()/1000-ts;if(s<0)s=0;if(s<90)return Math.round(s)+'s ago';var m=s/60;if(m<90)return Math.round(m)+'m ago';var h=m/60;if(h<36)return Math.round(h)+'h ago';return Math.round(h/24)+'d ago'}
 function render(d){
 var st=document.getElementById('status');st.textContent=d.status;st.className='pill '+(d.status==='mining-ready'?'ok':'wait');
 t('node',d.chain+' · height '+d.height+(d.synced?'':' (syncing…)'));
@@ -145,6 +166,12 @@ var r1=rs.rent_hashrate_ph&&rs.rent_hashrate_ph['1h']?rs.rent_hashrate_ph['1h'].
 t('rentbe',rs.breakeven_btc_per_ph_day==null?'—':Number(rs.breakeven_btc_per_ph_day).toFixed(6)+' BTC/PH·day');
 document.getElementById('rentnote').textContent=green?'BCH is +EV to rent right now — rent SHA-256 and point a rig at your node for a real block shot.':'Not +EV at the current MRR rate. The alert fires the moment BCH difficulty dips into profit.';
 }else if(rv){rv.textContent='—';rv.className='pill wait'}
+var m=d.mining;
+if(m&&m.ok){t('mdiff',fd(m.difficulty));t('mhr',fh(m.hashrate));t('mblk',(m.avg_block_sec/60).toFixed(1)+' min ('+m.avg_block_sec+'s)');t('mwin','last '+(m.window||(m.diff_series||[]).length)+' blocks');
+drawPath('marea','mline',m.hashrate_series||m.diff_series,true);
+var br=document.getElementById('blkrows');
+if(m.blocks&&m.blocks.length){br.innerHTML=m.blocks.slice(0,12).map(function(b){
+return '<tr><td class=worker>'+b.height+'</td><td>'+esc(b.pool)+'</td><td>'+b.txs+'</td><td>'+Number(b.reward_bch).toFixed(3)+' BCH</td><td>'+age(b.time)+'</td></tr>'}).join('')}}
 LAST=d;renderRows()}
 var LAST=null,SKEY=null,SDIR=-1;
 function hv(s,k){var h=s.hashrate||{};return k==='h5'?(h['5m']||0):k==='h10'?(h['10m']||0):k==='h1h'?(h['1h']||0):(h['24h']||0)}
@@ -221,6 +248,49 @@ async function main() {
   }
   pullSignal(); setInterval(pullSignal, 60_000)
 
+  // Durable reporting → HM. In-memory per-worker stats reset on restart, which made best
+  // share diff appear to "go down" every deploy and left nothing for the gamified tracker to
+  // read. So we (a) seed our counters from HM on boot and (b) POST per-worker stats every
+  // minute. Opt-in: only runs when HM_REPORT_SECRET is set (shared with HM's /api/bch/report).
+  const reportUrl = env('HM_REPORT_URL', 'https://rayyork.com/api/bch/report')!
+  const reportSecret = env('HM_REPORT_SECRET')
+  const instanceId = env('HM_INSTANCE_ID', 'hashmax-solo-1')!
+  if (reportSecret) {
+    const auth = { Authorization: `Bearer ${reportSecret}` }
+    // boot-seed: restore best-diff / accepted / rejected so a restart never loses them
+    try {
+      const r = await fetch(`${reportUrl}?instance=${encodeURIComponent(instanceId)}`, { headers: auth, signal: AbortSignal.timeout(8000) })
+      if (r.ok) {
+        const j = await r.json() as { workers?: Array<{ worker: string; address?: string; best_diff?: number; accepted?: number; rejected?: number }> }
+        for (const w of j.workers ?? []) server.seedWorker(w.worker, { bestDiff: w.best_diff, accepted: w.accepted, rejected: w.rejected, addr: w.address })
+        console.log(`seeded ${j.workers?.length ?? 0} worker(s) from HM`)
+      }
+    } catch (e) { console.log('boot-seed skipped:', (e as Error).message) }
+    const report = async () => {
+      try {
+        const workers = server.minerStats().map(s => ({
+          worker: s.worker, address: s.addr, best_diff: s.bestDiff,
+          accepted: s.accepted, rejected: s.rejected, hashrate: s.hashrate['1h'] ?? 0,
+        }))
+        await fetch(reportUrl, {
+          method: 'POST', headers: { ...auth, 'content-type': 'application/json' },
+          body: JSON.stringify({ instance_id: instanceId, blocks_found: server.blocksFound, workers }),
+          signal: AbortSignal.timeout(8000),
+        })
+      } catch {}
+    }
+    setInterval(report, 60_000)
+  }
+
+  // Network mining stats (difficulty trend, hashrate trend, recent blocks) — pulled from HM's
+  // one-source-of-truth endpoint every minute so the app and the site show identical numbers.
+  let mining: unknown = null
+  const miningUrl = env('HM_MINING_URL', 'https://rayyork.com/api/bch/mining')!
+  const pullMining = async () => {
+    try { const r = await fetch(miningUrl, { signal: AbortSignal.timeout(10000) }); if (r.ok) mining = await r.json() } catch {}
+  }
+  pullMining(); setInterval(pullMining, 60_000)
+
   // status page — a live, sonar-styled dashboard. The HTML shell is static; it polls
   // /stats.json and re-renders, so rigs don't flicker on every reload.
   http.createServer(async (req, res) => {
@@ -248,6 +318,7 @@ async function main() {
         stratumPort,
         workers: server.minerStats(),
         rentSignal,
+        mining,
       }
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
       res.end(JSON.stringify(data))
