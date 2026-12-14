@@ -1,7 +1,12 @@
-// ramp-sim.ts — prove the auto-ramp converges the advertised difficulty to the target
-// share cadence for rigs spanning 4 TH/s → 400 PH/s, off any starting diff, with no live
-// node or sockets. We drive a tiny stand-in that mirrors StratumServer.retarget()'s math
-// and model the miner as a Poisson share source at hashrate H against the advertised diff.
+// ramp-sim.ts — behavioral proof of the difficulty auto-ramp + compliance detector.
+//
+// It ports the exact logic from stratum.ts (applyDiff / retarget / onShare / sweep + the
+// per-share credit) onto a plain conn object and drives it with a share generator, so we can
+// check two things no unit test of the math alone can:
+//   • OUR hashrate estimate (Σ credit · 2³² / T) stays ≈ true H, and
+//   • the MRR-style estimate (advertised diff × share rate) stays ≈ true H,
+// for miners that HONOR set_difficulty and miners that IGNORE it (fixed-diff firmware / a
+// proxy that doesn't pass our diff through). The second is what blew up to EH/s in prod.
 
 const TARGET_SHARE_SEC = 12
 const RETARGET_SHARES = 8
@@ -10,92 +15,133 @@ const RETARGET_UP = 16
 const RETARGET_DOWN = 0.25
 const VARDIFF_MIN = 1
 const VARDIFF_MAX = 1e12
+const PROBE_WINDOW = 8
+const PROBE_PIN = 6
+const PROBE_BELOW_FRAC = 0.6
 const TWO32 = 2 ** 32
+const ADOPT_LAG_MS = 150            // how long a compliant miner takes to pick up a new diff
 
-// mirror of StratumServer.retarget(), operating on a plain conn-like object + a clock
-interface C { diff: number; winStart: number; winCount: number; now: number }
-function retarget(c: C) {
-  const now = c.now
-  if (c.winCount === 0) { c.winStart = now; c.winCount = 1; return }
+interface Conn {
+  diff: number; winStart: number; winCount: number
+  pinned: boolean; probe: number; probeBelow: number; recentAchieved: number[]
+}
+const floorOf = (c: Conn) => { let f = Infinity; for (const d of c.recentAchieved) if (d < f) f = d; return f }
+
+// returns true when the advertised diff actually changed (miner must re-pick-up)
+function applyDiff(c: Conn, d: number, raise: boolean): boolean {
+  d = Math.min(VARDIFF_MAX, Math.max(VARDIFF_MIN, Number(d.toPrecision(4))))
+  if (d === c.diff) return false
+  c.diff = d
+  if (raise) { c.probe = 0; c.probeBelow = 0 }
+  return true
+}
+function onShare(c: Conn, achieved: number): boolean {
+  if (c.pinned || c.probe >= PROBE_WINDOW) return false
+  c.probe++
+  if (achieved < c.diff * PROBE_BELOW_FRAC) c.probeBelow++
+  if (c.probe >= PROBE_WINDOW && c.probeBelow >= PROBE_PIN) {
+    c.pinned = true
+    const floor = floorOf(c)
+    if (floor !== Infinity) return applyDiff(c, floor, false)
+  }
+  return false
+}
+function retarget(c: Conn, now: number): boolean {
+  if (c.pinned) {
+    const floor = floorOf(c)
+    if (floor !== Infinity && Math.abs(floor - c.diff) / c.diff > 0.2) return applyDiff(c, floor, false)
+    return false
+  }
+  if (c.winCount === 0) { c.winStart = now; c.winCount = 1; return false }
   c.winCount++
   const span = (now - c.winStart) / 1000
   const enough = c.winCount >= RETARGET_SHARES || (c.winCount >= 2 && span >= RETARGET_MS / 1000)
-  if (!enough) return
+  if (!enough) return false
   const measured = Math.max(1e-6, span / Math.max(1, c.winCount - 1))
   const ratio = Math.min(RETARGET_UP, Math.max(RETARGET_DOWN, TARGET_SHARE_SEC / measured))
   const next = Math.min(VARDIFF_MAX, Math.max(VARDIFF_MIN, c.diff * ratio))
   c.winStart = now; c.winCount = 0
-  if (Math.abs(next - c.diff) / c.diff > 0.15) c.diff = Number(next.toPrecision(4))
+  if (Math.abs(next - c.diff) / c.diff > 0.15) return applyDiff(c, next, next > c.diff)
+  return false
+}
+function sweep(c: Conn, now: number): boolean {
+  const idle = now - c.winStart
+  const trigger = (c.winCount === 1 && idle >= RETARGET_MS) || (c.winCount === 0 && idle >= 3 * RETARGET_MS)
+  if (!trigger) return false
+  c.winStart = now
+  const next = Math.max(VARDIFF_MIN, c.diff * RETARGET_DOWN)
+  return next < c.diff ? applyDiff(c, next, false) : false
 }
 
-// mean seconds between shares for hashrate H (H/s) at difficulty d
-const interval = (H: number, d: number) => (d * TWO32) / H
-
-// deterministic exponential draw (fixed seed) so the test is reproducible
-let seed = 1234567
+let seed = 987654321
 const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return (seed + 1) / 0x80000000 }
 const expDraw = (mean: number) => -Math.log(rand()) * mean
+const pareto = (d: number) => d / Math.max(1e-9, rand())        // achieved ≥ d, P(≥x)=d/x
 
-// mirror of StratumServer.sweepDifficulty() for a single conn: ease a stuck-high diff down
-function sweep(c: C) {
-  const idle = c.now - c.winStart
-  const trigger = (c.winCount === 1 && idle >= RETARGET_MS) || (c.winCount === 0 && idle >= 3 * RETARGET_MS)
-  if (!trigger) return
-  const next = Math.max(VARDIFF_MIN, c.diff * RETARGET_DOWN)
-  c.winStart = c.now
-  if (next < c.diff) c.diff = Number(next.toPrecision(4))
-}
-
-function simulate(name: string, H: number, startDiff: number): { ok: boolean; finalDiff: number; cadence: number; wallSec: number; maxRate: number } {
-  const c: C = { diff: startDiff, winStart: 0, winCount: 0, now: 0 }
-  let t = 0                               // ms
-  let maxRate = 0                         // highest instantaneous shares/sec = flood proxy
-  let nextShare = t + expDraw(interval(H, c.diff)) * 1000
-  let nextSweep = t + RETARGET_MS         // poll-timer sweep (memoryless redraw on diff change)
-  const END = 60 * 60_000                 // 1h cap
+interface Res { ok: boolean; pinned: boolean; finalDiff: number; ourH: number; mrrH: number }
+// honors=true: miner mines at the advertised diff (after a short adoption lag).
+// honors=false: miner ignores set_difficulty and mines at fixed fixedDiff forever.
+function simulate(H: number, startDiff: number, honors: boolean, fixedDiff: number): Res {
+  const c: Conn = { diff: startDiff, winStart: 0, winCount: 0, pinned: false, probe: 0, probeBelow: 0, recentAchieved: [] }
+  let t = 0
+  let workDiff = honors ? startDiff : fixedDiff        // diff the miner is actually mining at
+  let pendingWork = 0, pendingAt = Infinity
+  const onDiffChange = () => { if (honors) { pendingWork = c.diff; pendingAt = t + ADOPT_LAG_MS } }
+  let nextShare = t + expDraw(workDiff * TWO32 / H) * 1000
+  let nextSweep = t + RETARGET_MS
+  const END = 30 * 60_000
+  let creditSum = 0
+  const hist: { t: number }[] = []
   let guard = 0
-  while (t < END && guard++ < 500000) {
-    if (nextShare <= nextSweep) {
-      const dt = nextShare - t; if (dt > 0) maxRate = Math.max(maxRate, 1000 / dt)
-      t = nextShare; c.now = t
-      const before = c.diff
-      retarget(c)
-      nextShare = t + expDraw(interval(H, c.diff)) * 1000
-      if (c.diff !== before) nextSweep = t + RETARGET_MS
-    } else {
-      t = nextSweep; c.now = t
-      const before = c.diff
-      sweep(c)
-      nextSweep = t + RETARGET_MS
-      if (c.diff !== before) nextShare = t + expDraw(interval(H, c.diff)) * 1000
-    }
+  while (t < END && guard++ < 2_000_000) {
+    const nxt = Math.min(nextShare, nextSweep, pendingAt)
+    t = nxt
+    if (t === pendingAt) { workDiff = pendingWork; pendingAt = Infinity; nextShare = t + expDraw(workDiff * TWO32 / H) * 1000; continue }
+    if (t === nextSweep) { if (sweep(c, t)) { onDiffChange(); nextShare = t + expDraw(workDiff * TWO32 / H) * 1000 } nextSweep = t + RETARGET_MS; continue }
+    // share event
+    const achieved = pareto(workDiff)
+    c.recentAchieved.push(achieved); if (c.recentAchieved.length > 40) c.recentAchieved.shift()
+    creditSum += Math.min(c.diff, achieved)
+    hist.push({ t })
+    const ch1 = onShare(c, achieved)
+    const ch2 = retarget(c, t)
+    if (ch1 || ch2) { onDiffChange(); nextShare = t + expDraw(workDiff * TWO32 / H) * 1000 }
+    else nextShare = t + expDraw(workDiff * TWO32 / H) * 1000
   }
-  const cadence = interval(H, c.diff)                // final seconds/share
-  const ok = cadence >= TARGET_SHARE_SEC / 3 && cadence <= TARGET_SHARE_SEC * 3
-  return { ok, finalDiff: c.diff, cadence, wallSec: t / 1000, maxRate }
+  const elapsed = t / 1000
+  const ourH = creditSum * TWO32 / elapsed
+  // MRR reads the advertised diff × the recent share rate. Use the last 10 min.
+  const wStart = t - 10 * 60_000
+  const wShares = hist.filter(h => h.t >= wStart).length
+  const wSec = Math.min(elapsed, 600)
+  const mrrH = (wShares / wSec) * c.diff * TWO32
+  return { ok: false, pinned: c.pinned, finalDiff: c.diff, ourH, mrrH }
 }
 
-const fd = (d: number) => { const u = ['', 'k', 'M', 'G', 'T']; let i = 0; while (d >= 1000 && i < 4) { d /= 1000; i++ } return d.toFixed(2) + u[i] }
-const fh = (h: number) => { const u = ['H', 'kH', 'MH', 'GH', 'TH', 'PH', 'EH']; let i = 0; while (h >= 1000 && i < 6) { h /= 1000; i++ } return h.toFixed(0) + ' ' + u[i] + '/s' }
+const fh = (h: number) => { const u = ['H', 'kH', 'MH', 'GH', 'TH', 'PH', 'EH']; let i = 0; while (h >= 1000 && i < 6) { h /= 1000; i++ } return h.toFixed(1) + ' ' + u[i] + '/s' }
+const within = (x: number, H: number, lo: number, hi: number) => x >= H * lo && x <= H * hi
 
-const cases: { name: string; H: number; start: number }[] = [
-  { name: 'Avalon nano 4 TH/s, default start', H: 4e12, start: 8192 },
-  { name: 'S19 ~100 TH/s, default start', H: 100e12, start: 8192 },
-  { name: 'S21 XP 250 TH/s, default start', H: 250e12, start: 8192 },
-  { name: 'S21 XP 250 TH/s, diff-1 flood', H: 250e12, start: 1 },
-  { name: 'S21 XP 250 TH/s, d=210000 (MRR)', H: 250e12, start: 210000 },
-  { name: 'Rented 5 PH/s block-hunt, default', H: 5e15, start: 8192 },
-  { name: 'Rented 400 PH/s, default start', H: 400e15, start: 8192 },
-  { name: 'Overshot start: 50 TH/s at d=5e8', H: 50e12, start: 5e8 },
+interface Case { name: string; H: number; start: number; honors: boolean; fixed?: number; wantPinned: boolean }
+const cases: Case[] = [
+  { name: 'S21XP 250TH honors set_difficulty', H: 250e12, start: 65536, honors: true, wantPinned: false },
+  { name: 'Avalon nano 6.5TH honors', H: 6.5e12, start: 65536, honors: true, wantPinned: false },
+  { name: 'S19 100TH honors', H: 100e12, start: 65536, honors: true, wantPinned: false },
+  { name: 'Rented 5PH honors', H: 5e15, start: 65536, honors: true, wantPinned: false },
+  { name: 'S21 200TH IGNORES diff, fixed 60k (MRR proxy)', H: 200e12, start: 65536, honors: false, fixed: 60000, wantPinned: true },
+  { name: 'Nano 6.5TH IGNORES diff, fixed 1024', H: 6.5e12, start: 65536, honors: false, fixed: 1024, wantPinned: true },
+  { name: 'Desk 90TH IGNORES diff, fixed 16384', H: 90e12, start: 65536, honors: false, fixed: 16384, wantPinned: true },
 ]
 
 let pass = 0
 for (const t of cases) {
-  const r = simulate(t.name, t.H, t.start)
-  const status = r.ok ? 'PASS' : 'FAIL'
-  if (r.ok) pass++
-  console.log(`[${status}] ${t.name}`)
-  console.log(`         H=${fh(t.H)}  start diff=${fd(t.start)} → final diff=${fd(r.finalDiff)}  cadence=${r.cadence.toFixed(1)}s/share  settled≈${r.wallSec.toFixed(0)}s  peak≈${r.maxRate < 1 ? r.maxRate.toFixed(2) : r.maxRate.toFixed(0)} sh/s`)
+  const r = simulate(t.H, t.start, t.honors, t.fixed ?? 0)
+  const okOur = within(r.ourH, t.H, 0.4, 2.2)
+  const okMrr = within(r.mrrH, t.H, 0.35, 2.6)
+  const okPin = r.pinned === t.wantPinned
+  const ok = okOur && okMrr && okPin
+  if (ok) pass++
+  console.log(`[${ok ? 'PASS' : 'FAIL'}] ${t.name}`)
+  console.log(`         true=${fh(t.H)}  ours=${fh(r.ourH)}${okOur ? '' : ' ✗'}  mrr=${fh(r.mrrH)}${okMrr ? '' : ' ✗'}  advDiff=${r.finalDiff.toExponential(2)}  pinned=${r.pinned}${okPin ? '' : ' ✗(want ' + t.wantPinned + ')'}`)
 }
 console.log(`\n${pass}/${cases.length} passed`)
 process.exit(pass === cases.length ? 0 : 1)

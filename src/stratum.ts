@@ -42,6 +42,9 @@ const RETARGET_UP = 16                           // max per-step difficulty incr
 const RETARGET_DOWN = 0.25                       // max per-step difficulty decrease
 const VARDIFF_MIN = 1
 const VARDIFF_MAX = 1e12
+const PROBE_WINDOW = 8                            // shares to watch after each raise…
+const PROBE_PIN = 6                               // …this many landing far below ⇒ miner ignores us
+const PROBE_BELOW_FRAC = 0.6                      // "far below" = achieved < this × advertised diff
 export const WINDOWS: { key: string; sec: number }[] = [
   { key: '5m', sec: 300 }, { key: '10m', sec: 600 }, { key: '1h', sec: 3600 }, { key: '24h', sec: 86400 },
 ]
@@ -108,6 +111,9 @@ interface Conn {
   recentAchieved: number[]          // achieved difficulty of recent accepted shares (for acceptance)
   winStart: number                  // ms: start of the current auto-ramp measurement window
   winCount: number                  // shares counted in the current window
+  pinned: boolean                   // miner ignores set_difficulty → advertise its real floor
+  probe: number                     // shares seen since the last raise (compliance probe)
+  probeBelow: number                // of those, how many landed well below the advertised diff
   jobCache: { jobId: string; job: Job } | null
   lastDiffSent: number
   send: (o: unknown) => void
@@ -159,12 +165,9 @@ export class StratumServer {
       // high, or the rig is idle — easing down is harmless and recovers a mistyped d=).
       const trigger = (c.winCount === 1 && idle >= RETARGET_MS) || (c.winCount === 0 && idle >= 3 * RETARGET_MS)
       if (!trigger) continue
-      const next = Math.max(VARDIFF_MIN, c.diff * RETARGET_DOWN)
       c.winStart = now
-      if (next < c.diff) {
-        c.diff = Number(next.toPrecision(4))
-        if (this.o.jm.current) this.sendJob(c, this.o.jm.current, false); else this.sendDifficulty(c)
-      }
+      const next = Math.max(VARDIFF_MIN, c.diff * RETARGET_DOWN)
+      if (next < c.diff) this.applyDiff(c, next, false)
     }
   }
 
@@ -208,13 +211,40 @@ export class StratumServer {
     ] })
   }
 
-  // Auto-ramp the ADVERTISED difficulty toward ~1 share every targetShareSec, measured from
-  // the connection's recent share rate. Starts from whatever diff is in play (d= password,
-  // suggest_difficulty, or the default) and converges in a few steps: off a low-diff flood it
-  // jumps up fast (bounded per step), and a slow rig is eased down. Only the advertised diff
-  // moves — acceptance stays lenient (acceptShare), so this never costs a genuine share.
+  private floorOf(c: Conn): number {
+    let f = Infinity
+    for (const d of c.recentAchieved) if (d < f) f = d
+    return f
+  }
+
+  // Set the advertised difficulty and push it to the miner. `raise` arms a fresh compliance
+  // probe (see onShare): we only trust a higher advertised diff once the miner's shares
+  // actually climb to meet it.
+  private applyDiff(c: Conn, d: number, raise: boolean) {
+    d = Math.min(VARDIFF_MAX, Math.max(VARDIFF_MIN, Number(d.toPrecision(4))))
+    if (d === c.diff) return
+    c.diff = d
+    if (raise) { c.probe = 0; c.probeBelow = 0 }
+    if (this.o.jm.current) this.sendJob(c, this.o.jm.current, false)
+    else this.sendDifficulty(c)
+  }
+
+  // Auto-ramp the ADVERTISED difficulty toward ~1 share every targetShareSec.
+  //   • A miner that HONORS set_difficulty: its shares climb to meet each raise, so a
+  //     rate-based retarget walks the diff to the target cadence and stops. MRR, which reads
+  //     the advertised diff × share rate, then estimates the true hashrate.
+  //   • A miner that IGNORES it (fixed-diff firmware, or a proxy like MRR that doesn't pass
+  //     our diff through to the rig): onShare detects that shares keep landing far below what
+  //     we advertise, flags the conn `pinned`, and from then on we advertise the miner's own
+  //     working difficulty (the floor of its achieved shares) — never a runaway value — so
+  //     neither our dashboard nor MRR can be inflated.
   private retarget(c: Conn) {
     const now = Date.now()
+    if (c.pinned) {                                   // follow the miner's real working diff
+      const floor = this.floorOf(c)
+      if (floor !== Infinity && Math.abs(floor - c.diff) / c.diff > 0.2) this.applyDiff(c, floor, false)
+      return
+    }
     if (c.winCount === 0) { c.winStart = now; c.winCount = 1; return }
     c.winCount++
     const span = (now - c.winStart) / 1000
@@ -225,10 +255,20 @@ export class StratumServer {
     const ratio = Math.min(RETARGET_UP, Math.max(RETARGET_DOWN, target / measured))
     const next = Math.min(VARDIFF_MAX, Math.max(VARDIFF_MIN, c.diff * ratio))
     c.winStart = now; c.winCount = 0
-    if (Math.abs(next - c.diff) / c.diff > 0.15) {
-      c.diff = Number(next.toPrecision(4))
-      if (this.o.jm.current) this.sendJob(c, this.o.jm.current, false)
-      else this.sendDifficulty(c)
+    if (Math.abs(next - c.diff) / c.diff > 0.15) this.applyDiff(c, next, next > c.diff)
+  }
+
+  // Compliance probe, run per accepted share. After a raise we watch the next PROBE_WINDOW
+  // shares; if most land far below the advertised diff, the miner isn't honoring it — pin the
+  // conn and drop the advertised diff to the miner's real floor.
+  private onShare(c: Conn, achieved: number) {
+    if (c.pinned || c.probe >= PROBE_WINDOW) return
+    c.probe++
+    if (achieved < c.diff * PROBE_BELOW_FRAC) c.probeBelow++
+    if (c.probe >= PROBE_WINDOW && c.probeBelow >= PROBE_PIN) {
+      c.pinned = true
+      const floor = this.floorOf(c)
+      if (floor !== Infinity) this.applyDiff(c, floor, false)
     }
   }
 
@@ -299,7 +339,8 @@ export class StratumServer {
       sock, extranonce1: randomBytes(4), diff: this.o.initialDiff ?? 1,
       versionMask: 0, authorized: false, worker: 'anon', label: '',
       payoutAddr: this.o.defaultAddr, payoutScript: this.o.defaultScript, fallback: true,
-      recentAchieved: [], winStart: 0, winCount: 0, jobCache: null, lastDiffSent: -1,
+      recentAchieved: [], winStart: 0, winCount: 0, pinned: false, probe: 0, probeBelow: 0,
+      jobCache: null, lastDiffSent: -1,
       send: (o: unknown) => { try { sock.write(JSON.stringify(o) + '\n') } catch {} },
     }
     this.conns.add(c)
@@ -336,7 +377,7 @@ export class StratumServer {
         c.send({ id: msg.id, result: true, error: null })
         if (this.o.jm.current) this.sendJob(c, this.o.jm.current, true)
       } else if (msg.method === 'mining.suggest_difficulty') {
-        const d = Number(msg.params?.[0]); if (d > 0) { c.diff = d; this.sendDifficulty(c) }
+        const d = Number(msg.params?.[0]); if (d > 0) this.applyDiff(c, d, d > c.diff)
       } else if (msg.method === 'mining.submit') {
         const [, jobId, en2, ntimeHex, nonceHex, versionBitsHex] = msg.params
         const template = this.recent.get(jobId)
@@ -358,13 +399,16 @@ export class StratumServer {
           const now = Date.now()
           if (!a.firstShareAt) a.firstShareAt = now
           a.lastShareAt = now
-          // Credit the advertised difficulty per accepted share — the textbook unbiased
-          // pool-hashrate estimator (Σ diff · 2³² / T), and the same quantity MRR reads, so
-          // our dashboard and MRR agree. The auto-ramp keeps this diff matched to the rig.
-          const credit = c.diff
+          // Credit this share's PROVEN work, capped by the advertised diff: min(c.diff,
+          // achieved). A rig honoring set_difficulty always proves ≥ c.diff, so it credits
+          // exactly c.diff — the textbook Σ diff · 2³² / T estimate. A rig ignoring it gets
+          // pinned (onShare) so c.diff tracks its real floor, and crediting the proven work
+          // means a runaway advertised diff can never inflate the hashrate into PH/EH nonsense.
+          const credit = Math.min(c.diff, achieved)
           const minute = Math.floor(now / BUCKET_MS)
           a.buckets.set(minute, (a.buckets.get(minute) ?? 0) + credit)
           for (const k of a.buckets.keys()) if (k < minute - KEEP_MIN) a.buckets.delete(k)
+          this.onShare(c, achieved)
           this.retarget(c)
         } else a.rejected++
         c.send({ id: msg.id, result: accept, error: accept ? null : [20, res.reason ?? 'low difficulty share', null] })

@@ -11,7 +11,7 @@
 //   HM_FEE_BPS      50                       fee basis points (50 = 0.50%)
 //   HM_STRATUM_PORT 3334                     stratum listen port
 //   HM_STATUS_PORT  3335                     status web page port
-//   HM_INITIAL_DIFF 8192                     starting share difficulty (auto-ramp tunes it)
+//   HM_INITIAL_DIFF 65536                    starting share difficulty (auto-ramp tunes it)
 //   HM_VARDIFF      1                        1=on, 0=off
 //   HM_TARGET_SHARE_SEC 12                   auto-ramp aim: ~1 advertised share this often
 //   HM_POLL_MS      3000                     template refresh interval
@@ -68,6 +68,7 @@ h2{color:var(--ph2);font-size:12px;letter-spacing:.2em;text-transform:uppercase;
 table{width:100%;border-collapse:collapse;font-size:13px;min-width:660px}
 th{text-align:right;color:var(--dim);font-weight:500;letter-spacing:.05em;padding:8px;border-bottom:1px solid var(--line);font-size:11px;text-transform:uppercase}
 th:first-child,th:nth-child(2){text-align:left}
+th{cursor:pointer;user-select:none;transition:color .15s}th:hover{color:var(--ph2)}th.sorted{color:var(--ph)}th .ar{font-size:9px;margin-left:4px}
 td{padding:10px 8px;border-bottom:1px solid var(--grid);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 td:first-child,td:nth-child(2){text-align:left}
 td.worker{color:#eafff6}td.addr{color:var(--dim);font-size:12px}
@@ -119,7 +120,7 @@ tr.off{opacity:.45}
 <p class=hint id=rentnote style="margin-top:12px">&mdash;</p>
 </div>
 <h2>Workers</h2>
-<div class=tbl><table><thead><tr><th>Worker</th><th>Address</th><th>5m</th><th>10m</th><th>1h</th><th>24h</th><th>Acc</th><th>Rej</th><th>Best</th></tr></thead>
+<div class=tbl><table><thead><tr><th data-sort=label>Worker</th><th data-sort=addr>Address</th><th data-sort=h5>5m</th><th data-sort=h10>10m</th><th data-sort=h1h>1h</th><th data-sort=h24>24h</th><th data-sort=accepted>Acc</th><th data-sort=rejected>Rej</th><th data-sort=bestDiff>Best</th></tr></thead>
 <tbody id=rows><tr><td class=empty colspan=9>scanning for miners&hellip;</td></tr></tbody></table></div>
 <p class=hint id=hint>&mdash;</p>
 </div><script>
@@ -144,15 +145,26 @@ var r1=rs.rent_hashrate_ph&&rs.rent_hashrate_ph['1h']?rs.rent_hashrate_ph['1h'].
 t('rentbe',rs.breakeven_btc_per_ph_day==null?'—':Number(rs.breakeven_btc_per_ph_day).toFixed(6)+' BTC/PH·day');
 document.getElementById('rentnote').textContent=green?'BCH is +EV to rent right now — rent SHA-256 and point a rig at your node for a real block shot.':'Not +EV at the current MRR rate. The alert fires the moment BCH difficulty dips into profit.';
 }else if(rv){rv.textContent='—';rv.className='pill wait'}
-var rows=document.getElementById('rows');
-if(!d.workers||!d.workers.length){rows.innerHTML='<tr><td class=empty colspan=9>scanning for miners…</td></tr>';return}
-rows.innerHTML=d.workers.map(function(s){var h=s.hashrate||{};
+LAST=d;renderRows()}
+var LAST=null,SKEY=null,SDIR=-1;
+function hv(s,k){var h=s.hashrate||{};return k==='h5'?(h['5m']||0):k==='h10'?(h['10m']||0):k==='h1h'?(h['1h']||0):(h['24h']||0)}
+function sval(s,k){if(k==='label')return String(s.label||s.addr||'').toLowerCase();if(k==='addr')return String(s.addr||'').toLowerCase();if(k==='accepted')return s.accepted||0;if(k==='rejected')return s.rejected||0;if(k==='bestDiff')return s.bestDiff||0;return hv(s,k)}
+function sortW(w){if(!SKEY)return w.sort(function(x,y){return (Number(y.online)-Number(x.online))||(hv(y,'h5')-hv(x,'h5'))});
+return w.sort(function(x,y){var a=sval(x,SKEY),b=sval(y,SKEY);if(typeof a==='string')return (a<b?-1:a>b?1:0)*SDIR;return (a-b)*SDIR})}
+function renderRows(){if(!LAST)return;var rows=document.getElementById('rows');var w=(LAST.workers||[]).slice();
+if(!w.length){rows.innerHTML='<tr><td class=empty colspan=9>scanning for miners…</td></tr>';return}
+sortW(w);
+rows.innerHTML=w.map(function(s){var h=s.hashrate||{};
 return '<tr class="'+(s.online?'on':'off')+'"><td class=worker><span class="dot '+(s.online?'live':'dead')+'"></span>'+esc(s.label||sa(s.addr))+'</td>'
 +'<td class=addr title="'+esc(s.addr)+'">'+esc(sa(s.addr))+(s.fallback?' <span class=tag>default</span>':'')+'</td>'
 +'<td>'+fh(h['5m'])+'</td><td>'+fh(h['10m'])+'</td><td>'+fh(h['1h'])+'</td><td>'+fh(h['24h'])+'</td>'
 +'<td>'+s.accepted+'</td><td>'+s.rejected+'</td><td>'+fd(s.bestDiff)+'</td></tr>'}).join('')}
+function setupSort(){var ths=document.querySelectorAll('th[data-sort]');for(var i=0;i<ths.length;i++){(function(th){var k=th.getAttribute('data-sort');var isStr=(k==='label'||k==='addr');
+th.addEventListener('click',function(){if(SKEY===k)SDIR=-SDIR;else{SKEY=k;SDIR=isStr?1:-1}
+for(var j=0;j<ths.length;j++){ths[j].classList.remove('sorted');var a=ths[j].querySelector('.ar');if(a)a.remove()}
+th.classList.add('sorted');var sp=document.createElement('span');sp.className='ar';sp.textContent=SDIR<0?'▼':'▲';th.appendChild(sp);renderRows()})})(ths[i])}}
 function tick(){fetch('stats.json',{cache:'no-store'}).then(function(r){return r.json()}).then(render).catch(function(){})}
-tick();setInterval(tick,3000)})();
+setupSort();tick();setInterval(tick,3000)})();
 </script></body></html>`
 
 async function main() {
@@ -191,7 +203,7 @@ async function main() {
   const jm = new JobManager(rpc, feeScript, feeBps)
   const server = new StratumServer({
     rpc, jm, port: stratumPort,
-    initialDiff: Number(env('HM_INITIAL_DIFF', '8192')),
+    initialDiff: Number(env('HM_INITIAL_DIFF', '65536')),
     vardiff: env('HM_VARDIFF', '1') !== '0',
     targetShareSec: Number(env('HM_TARGET_SHARE_SEC', '12')),
     pollMs: Number(env('HM_POLL_MS', '3000')),
