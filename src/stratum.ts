@@ -247,6 +247,10 @@ export class StratumServer {
         c.send({ id: msg.id, result: [[['mining.set_difficulty', 'hm'], ['mining.notify', 'hm']], c.extranonce1.toString('hex'), 4], error: null })
       } else if (msg.method === 'mining.authorize') {
         c.worker = String(msg.params?.[0] ?? 'anon')
+        // Honor a "d=<diff>" password (MRR/cgminer convention) as the starting difficulty,
+        // so a big ASIC isn't stuck submitting thousands of tiny shares at the default.
+        const dm = /d=(\d+(?:\.\d+)?)/i.exec(String(msg.params?.[1] ?? ''))
+        if (dm) { const d = Number(dm[1]); if (d >= 1) c.diff = d }
         try {
           const r = await this.o.resolvePayout(c.worker)
           c.payoutScript = r.script; c.payoutAddr = r.addr; c.fallback = r.fallback
