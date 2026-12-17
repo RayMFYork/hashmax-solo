@@ -93,6 +93,15 @@ tr.off{opacity:.45}
 .gbase{stroke:var(--grid);stroke-width:1}
 .btn{display:inline-block;margin-top:10px;background:linear-gradient(180deg,rgba(53,255,176,.2),rgba(53,255,176,.06));border:1px solid var(--ph);color:var(--ph);border-radius:10px;padding:9px 16px;font:inherit;font-size:13px;letter-spacing:.06em;text-transform:uppercase;text-decoration:none;text-shadow:0 0 8px rgba(53,255,176,.4)}
 .btn:hover{background:linear-gradient(180deg,rgba(53,255,176,.32),rgba(53,255,176,.1))}
+.calc{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px;margin-bottom:6px}
+@media(max-width:560px){.calc{grid-template-columns:1fr}}
+.calc label{display:flex;flex-direction:column;gap:6px;font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+.inrow{display:flex;gap:6px}
+.calc input,.calc select{background:rgba(0,0,0,.35);border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:9px 10px;font:inherit;font-size:15px;font-variant-numeric:tabular-nums;width:100%;min-width:0}
+.calc input:focus,.calc select:focus{outline:none;border-color:var(--ph);box-shadow:0 0 10px rgba(53,255,176,.25)}
+.calc select{flex:0 0 auto;width:auto}
+.verdict{margin:16px 0 4px;padding:13px 15px;border:1px solid var(--line);border-radius:10px;background:linear-gradient(180deg,rgba(53,255,176,.07),transparent);font-size:15px;line-height:1.55;color:#eafff6}
+.verdict b{color:var(--ph);font-variant-numeric:tabular-nums}
 </style></head><body><div class=wrap>
 <div class=top><div class=radar><div class=cross h></div><div class=cross v></div><div class=sweep></div></div>
 <div><h1>HashMax Solo</h1><div class=sub id=sub>solo bitcoin cash &middot; live</div></div></div>
@@ -113,6 +122,23 @@ tr.off{opacity:.45}
 <div class=row><span class=k>Best share difficulty</span><span class=v id=best>&mdash;</span></div>
 <div class=row><span class=k>Blocks found</span><span class=v id=blocks>&mdash;</span></div>
 <div class=row><span class=k>Fee</span><span class=v id=fee>&mdash;</span></div>
+</div>
+<h2>Block odds</h2>
+<div class=panel>
+<p class=hint style="margin:2px 0 14px">The HashMax Solo edge: at the current network difficulty, what would it actually take to solve a block? Enter the hashrate you would run and for how long.</p>
+<div class=calc>
+<label>Hashrate<div class=inrow><input id=cHr type=number min=0 step=any value=10><select id=cHrU><option value="1000000000000">TH/s</option><option value="1000000000000000" selected>PH/s</option><option value="1000000000000000000">EH/s</option></select></div></label>
+<label>For how long<div class=inrow><input id=cDur type=number min=0 step=any value=2><select id=cDurU><option value="60">minutes</option><option value="3600" selected>hours</option><option value="86400">days</option></select></div></label>
+<label>Network difficulty<div class=inrow><input id=cDiff type=number min=0 step=any></div></label>
+<label>BCH price (USD)<div class=inrow><input id=cUsd type=number min=0 step=any></div></label>
+</div>
+<div class=verdict id=cVerdict>Enter a hashrate and duration to see your odds.</div>
+<div class=row><span class=k>Expected blocks</span><span class=v id=oBlocks>&mdash;</span></div>
+<div class=row><span class=k>Chance of at least one block</span><span class=v id=oChance>&mdash;</span></div>
+<div class=row><span class=k>A block pays</span><span class=v id=oPrize>&mdash;</span></div>
+<div class=row><span class=k>Expected value (odds&#8209;weighted)</span><span class=v id=oEv>&mdash;</span></div>
+<div class=row><span class=k>Typical time to a block at this rate</span><span class=v id=oTime>&mdash;</span></div>
+<p class=hint id=oNeed style="margin-top:12px">&mdash;</p>
 </div>
 <h2>Rent to block</h2>
 <div class=panel>
@@ -149,6 +175,26 @@ function fd(d){if(!d||!isFinite(d))return '—';var u=['','k','M','G','T','P','E
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function sa(a){var b=String(a).replace(/^bitcoincash:/,'');return b.length>20?b.slice(0,10)+'…'+b.slice(-6):b}
 function t(id,v){var e=document.getElementById(id);if(e)e.textContent=v}
+function g(id){return document.getElementById(id)}
+function fdur(s){if(!isFinite(s)||s<=0)return '—';if(s<90)return s.toFixed(0)+' sec';var m=s/60;if(m<90)return m.toFixed(1)+' min';var h=m/60;if(h<48)return h.toFixed(1)+' hours';var dd=h/24;if(dd<60)return dd.toFixed(1)+' days';return (dd/365).toFixed(1)+' years'}
+var CDIRTY={diff:false,usd:false};
+function calc(){
+var H=(parseFloat(g('cHr').value)||0)*parseFloat(g('cHrU').value);
+var t2=(parseFloat(g('cDur').value)||0)*parseFloat(g('cDurU').value);
+var D=parseFloat(g('cDiff').value)||0;var usd=parseFloat(g('cUsd').value)||0;
+var out=['oBlocks','oChance','oPrize','oEv','oTime'];
+if(H<=0||t2<=0||D<=0){g('cVerdict').textContent='Enter a hashrate and duration to see your odds.';out.forEach(function(i){t(i,'—')});t('oNeed','—');return}
+var lam=H*t2/(D*4294967296);var p=1-Math.exp(-lam);var prize=3.125;var pct=p*100;var oneIn=p>0?Math.round(1/p):0;
+t('oBlocks',lam<1?lam.toFixed(4):lam.toFixed(2));
+t('oChance',(pct<0.1?pct.toFixed(3)+'%':pct.toFixed(1)+'%')+(oneIn>1&&pct<100?' (≈1 in '+oneIn.toLocaleString()+')':''));
+t('oPrize',prize.toFixed(3)+' BCH'+(usd?' · $'+Math.round(prize*usd).toLocaleString():''));
+t('oEv',(lam*prize).toFixed(4)+' BCH'+(usd?' · $'+(lam*prize*usd).toFixed(2):''));
+t('oTime',fdur(D*4294967296/H));
+var h50=-Math.log(0.5)*D*4294967296/t2,h90=-Math.log(0.1)*D*4294967296/t2;
+t('oNeed','For a coin-flip (50%) chance in this time you would need about '+fh(h50)+'; for 90%, about '+fh(h90)+'.');
+g('cVerdict').innerHTML='At <b>'+fd(D)+'</b> difficulty, running <b>'+fh(H)+'</b> for <b>'+fdur(t2)+'</b> is about <b>'+(lam<1?lam.toFixed(3):lam.toFixed(2))+'</b> expected blocks — a <b>'+(pct<0.1?pct.toFixed(3):pct.toFixed(1))+'%</b> shot at hitting at least one.';
+}
+function setupCalc(){['cHr','cHrU','cDur','cDurU','cDiff','cUsd'].forEach(function(id){var e=g(id);if(!e)return;e.addEventListener('input',function(){if(id==='cDiff')CDIRTY.diff=true;if(id==='cUsd')CDIRTY.usd=true;calc()});e.addEventListener('change',calc)})}
 function drawPath(areaId,lineId,s,fit){var area=document.getElementById(areaId),line=document.getElementById(lineId);if(!area||!line)return;if(!s||s.length<2){area.setAttribute('d','');line.setAttribute('d','');return}var W=640,H=120,p=5,min=Infinity,max=-Infinity,i;for(i=0;i<s.length;i++){if(s[i]<min)min=s[i];if(s[i]>max)max=s[i]}if(!fit)min=0;var rng=max-min;if(rng<=0){min=0;rng=max||1}var n=s.length,step=(W-p*2)/(n-1),pts=[];for(i=0;i<n;i++)pts.push([p+i*step,H-p-((s[i]-min)/rng)*(H-p*2)]);var d='M'+pts.map(function(q){return q[0].toFixed(1)+' '+q[1].toFixed(1)}).join(' L');line.setAttribute('d',d);area.setAttribute('d',d+' L'+(W-p).toFixed(1)+' '+(H-p)+' L'+p+' '+(H-p)+' Z')}
 function drawGraph(s){drawPath('garea','gline',s,false)}
 function age(ts){var s=Date.now()/1000-ts;if(s<0)s=0;if(s<90)return Math.round(s)+'s ago';var m=s/60;if(m<90)return Math.round(m)+'m ago';var h=m/60;if(h<36)return Math.round(h)+'h ago';return Math.round(h/24)+'d ago'}
@@ -172,6 +218,7 @@ drawPath('marea','mline',m.hashrate_series||m.diff_series,true);
 var br=document.getElementById('blkrows');
 if(m.blocks&&m.blocks.length){br.innerHTML=m.blocks.slice(0,12).map(function(b){
 return '<tr><td class=worker>'+b.height+'</td><td>'+esc(b.pool)+'</td><td>'+b.txs+'</td><td>'+Number(b.reward_bch).toFixed(3)+' BCH</td><td>'+age(b.time)+'</td></tr>'}).join('')}}
+var pd=(m&&m.ok&&m.difficulty)||d.difficulty;if(pd&&!CDIRTY.diff)g('cDiff').value=Math.round(pd);var pu=(m&&m.ok&&m.bch_usd)||0;if(pu&&!CDIRTY.usd)g('cUsd').value=pu.toFixed(2);calc();
 LAST=d;renderRows()}
 var LAST=null,SKEY=null,SDIR=-1;
 function hv(s,k){var h=s.hashrate||{};return k==='h5'?(h['5m']||0):k==='h10'?(h['10m']||0):k==='h1h'?(h['1h']||0):(h['24h']||0)}
@@ -191,7 +238,7 @@ th.addEventListener('click',function(){if(SKEY===k)SDIR=-SDIR;else{SKEY=k;SDIR=i
 for(var j=0;j<ths.length;j++){ths[j].classList.remove('sorted');var a=ths[j].querySelector('.ar');if(a)a.remove()}
 th.classList.add('sorted');var sp=document.createElement('span');sp.className='ar';sp.textContent=SDIR<0?'▼':'▲';th.appendChild(sp);renderRows()})})(ths[i])}}
 function tick(){fetch('stats.json',{cache:'no-store'}).then(function(r){return r.json()}).then(render).catch(function(){})}
-setupSort();tick();setInterval(tick,3000)})();
+setupSort();setupCalc();tick();setInterval(tick,3000)})();
 </script></body></html>`
 
 async function main() {
