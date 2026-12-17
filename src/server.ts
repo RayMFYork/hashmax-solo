@@ -123,31 +123,23 @@ tr.off{opacity:.45}
 <div class=row><span class=k>Blocks found</span><span class=v id=blocks>&mdash;</span></div>
 <div class=row><span class=k>Fee</span><span class=v id=fee>&mdash;</span></div>
 </div>
-<h2>Block odds</h2>
+<h2>Rent to hit a block</h2>
 <div class=panel>
-<p class=hint style="margin:2px 0 14px">The HashMax Solo edge: at the current network difficulty, what would it actually take to solve a block? Enter the hashrate you would run and for how long.</p>
+<div class=row><span class=k>Right now</span><span id=rentverdict class="pill wait">&mdash;</span></div>
+<p class=hint style="margin:4px 0 14px">Pick how sure you want to be and how long you will run it. We size the rental to the live BCH difficulty and send you straight to MiningRigRentals to rent it.</p>
 <div class=calc>
-<label>Hashrate<div class=inrow><input id=cHr type=number min=0 step=any value=10><select id=cHrU><option value="1000000000000">TH/s</option><option value="1000000000000000" selected>PH/s</option><option value="1000000000000000000">EH/s</option></select></div></label>
-<label>For how long<div class=inrow><input id=cDur type=number min=0 step=any value=2><select id=cDurU><option value="60">minutes</option><option value="3600" selected>hours</option><option value="86400">days</option></select></div></label>
+<label>Chance of a block<div class=inrow><select id=cProb><option value="0.5">50% &mdash; coin flip</option><option value="0.6321">63%</option><option value="0.9" selected>90% &mdash; high</option><option value="0.95">95%</option><option value="0.99">99% &mdash; near&#8209;certain</option></select></div></label>
+<label>Run it for<div class=inrow><input id=cDur type=number min=0 step=any value=1><select id=cDurU><option value="60">minutes</option><option value="3600" selected>hours</option><option value="86400">days</option></select></div></label>
 <label>Network difficulty<div class=inrow><input id=cDiff type=number min=0 step=any></div></label>
-<label>BCH price (USD)<div class=inrow><input id=cUsd type=number min=0 step=any></div></label>
 </div>
-<div class=verdict id=cVerdict>Enter a hashrate and duration to see your odds.</div>
-<div class=row><span class=k>Expected blocks</span><span class=v id=oBlocks>&mdash;</span></div>
-<div class=row><span class=k>Chance of at least one block</span><span class=v id=oChance>&mdash;</span></div>
+<div class=verdict id=cVerdict>&mdash;</div>
+<div class=row><span class=k>Hashrate to rent</span><span class=v id=oHr>&mdash;</span></div>
+<div class=row><span class=k>Est. rental cost</span><span class=v id=oCost>&mdash;</span></div>
 <div class=row><span class=k>A block pays</span><span class=v id=oPrize>&mdash;</span></div>
-<div class=row><span class=k>Expected value (odds&#8209;weighted)</span><span class=v id=oEv>&mdash;</span></div>
-<div class=row><span class=k>Typical time to a block at this rate</span><span class=v id=oTime>&mdash;</span></div>
-<p class=hint id=oNeed style="margin-top:12px">&mdash;</p>
-</div>
-<h2>Rent to block</h2>
-<div class=panel>
-<div class=row><span class=k>Signal</span><span id=rentverdict class="pill wait">&mdash;</span></div>
-<div class=row><span class=k>Solo ROI vs MRR rent</span><span class=v id=rentroi>&mdash;</span></div>
-<div class=row><span class=k>Rent for ~63% block (1h)</span><span class=v id=rent63>&mdash;</span></div>
-<div class=row><span class=k>Break&#8209;even rent</span><span class=v id=rentbe>&mdash;</span></div>
-<a class=btn id=rentbtn href="https://www.miningrigrentals.com/rigs/sha256ab?ref=2755749" target=_blank rel=noopener>SHA&#8209;256 ASICBoost rigs via MRR &rarr;</a>
-<p class=hint id=rentnote style="margin-top:12px">&mdash;</p>
+<div class=row><span class=k>Net expected value</span><span class=v id=oEv>&mdash;</span></div>
+<div class=row><span class=k>Discounted hashrate on MRR now</span><span class=v id=oAvail>&mdash;</span></div>
+<a class=btn id=rentbtn href="https://www.miningrigrentals.com/rigs/sha256ab?ref=2755749" target=_blank rel=noopener>Rent SHA&#8209;256 ASICBoost hashrate on MRR &rarr;</a>
+<p class=hint id=oNote style="margin-top:12px">&mdash;</p>
 </div>
 <h2>Network</h2>
 <div class="panel hero">
@@ -177,24 +169,30 @@ function sa(a){var b=String(a).replace(/^bitcoincash:/,'');return b.length>20?b.
 function t(id,v){var e=document.getElementById(id);if(e)e.textContent=v}
 function g(id){return document.getElementById(id)}
 function fdur(s){if(!isFinite(s)||s<=0)return '—';if(s<90)return s.toFixed(0)+' sec';var m=s/60;if(m<90)return m.toFixed(1)+' min';var h=m/60;if(h<48)return h.toFixed(1)+' hours';var dd=h/24;if(dd<60)return dd.toFixed(1)+' days';return (dd/365).toFixed(1)+' years'}
-var CDIRTY={diff:false,usd:false};
+var CDIRTY={diff:false};
+var BCHUSD=0,RENTPRICE=0,AVAILPH=null;
 function calc(){
-var H=(parseFloat(g('cHr').value)||0)*parseFloat(g('cHrU').value);
+var p=parseFloat(g('cProb').value)||0.9;
 var t2=(parseFloat(g('cDur').value)||0)*parseFloat(g('cDurU').value);
-var D=parseFloat(g('cDiff').value)||0;var usd=parseFloat(g('cUsd').value)||0;
-var out=['oBlocks','oChance','oPrize','oEv','oTime'];
-if(H<=0||t2<=0||D<=0){g('cVerdict').textContent='Enter a hashrate and duration to see your odds.';out.forEach(function(i){t(i,'—')});t('oNeed','—');return}
-var lam=H*t2/(D*4294967296);var p=1-Math.exp(-lam);var prize=3.125;var pct=p*100;var oneIn=p>0?Math.round(1/p):0;
-t('oBlocks',lam<1?lam.toFixed(4):lam.toFixed(2));
-t('oChance',(pct<0.1?pct.toFixed(3)+'%':pct.toFixed(1)+'%')+(oneIn>1&&pct<100?' (≈1 in '+oneIn.toLocaleString()+')':''));
-t('oPrize',prize.toFixed(3)+' BCH'+(usd?' · $'+Math.round(prize*usd).toLocaleString():''));
-t('oEv',(lam*prize).toFixed(4)+' BCH'+(usd?' · $'+(lam*prize*usd).toFixed(2):''));
-t('oTime',fdur(D*4294967296/H));
-var h50=-Math.log(0.5)*D*4294967296/t2,h90=-Math.log(0.1)*D*4294967296/t2;
-t('oNeed','For a coin-flip (50%) chance in this time you would need about '+fh(h50)+'; for 90%, about '+fh(h90)+'.');
-g('cVerdict').innerHTML='At <b>'+fd(D)+'</b> difficulty, running <b>'+fh(H)+'</b> for <b>'+fdur(t2)+'</b> is about <b>'+(lam<1?lam.toFixed(3):lam.toFixed(2))+'</b> expected blocks — a <b>'+(pct<0.1?pct.toFixed(3):pct.toFixed(1))+'%</b> shot at hitting at least one.';
+var D=parseFloat(g('cDiff').value)||0;
+var ids=['oHr','oCost','oPrize','oEv','oAvail'];
+if(t2<=0||D<=0||!(p>0&&p<1)){g('cVerdict').textContent='Set a target chance and a duration to size the rental.';ids.forEach(function(i){t(i,'—')});t('oNote','—');return}
+var Hneed=-Math.log(1-p)*D*4294967296/t2;var ph=Hneed/1e15;
+t('oHr',fh(Hneed));
+var cost=RENTPRICE>0?ph*(t2/86400)*RENTPRICE:null;
+t('oCost',cost!=null?'$'+Math.round(cost).toLocaleString():'—');
+t('oPrize','3.125 BCH'+(BCHUSD?' · $'+Math.round(3.125*BCHUSD).toLocaleString():''));
+var lam=-Math.log(1-p);var ev=(BCHUSD&&cost!=null)?(lam*3.125*BCHUSD-cost):null;
+t('oEv',ev!=null?(ev>=0?'+$'+Math.round(ev).toLocaleString():'−$'+Math.round(-ev).toLocaleString()):'—');
+t('oAvail',AVAILPH!=null?fh(AVAILPH*1e15):'—');
+g('cVerdict').innerHTML='For a <b>'+Math.round(p*100)+'%</b> shot at a block within <b>'+fdur(t2)+'</b>, rent about <b>'+fh(Hneed)+'</b>.';
+var btn=g('rentbtn');if(btn)btn.textContent='Rent ~'+fh(Hneed)+' on MRR →';
+var note='';
+if(AVAILPH!=null){if(ph>AVAILPH)note='That is more than the ~'+fh(AVAILPH*1e15)+' listed under break-even right now — rent what is available for a smaller shot, stretch the window, or wait for more supply or a lower difficulty.';else note='Enough discounted hashrate is available right now to cover this — rent it, then point it at this node to be paid your block minus the 0.5% fee.';}
+else note='Rent through the button so the time is credited, then point the rig at this node to be paid your block minus the 0.5% fee.';
+t('oNote',note);
 }
-function setupCalc(){['cHr','cHrU','cDur','cDurU','cDiff','cUsd'].forEach(function(id){var e=g(id);if(!e)return;e.addEventListener('input',function(){if(id==='cDiff')CDIRTY.diff=true;if(id==='cUsd')CDIRTY.usd=true;calc()});e.addEventListener('change',calc)})}
+function setupCalc(){['cProb','cDur','cDurU','cDiff'].forEach(function(id){var e=g(id);if(!e)return;e.addEventListener('input',function(){if(id==='cDiff')CDIRTY.diff=true;calc()});e.addEventListener('change',calc)})}
 function drawPath(areaId,lineId,s,fit){var area=document.getElementById(areaId),line=document.getElementById(lineId);if(!area||!line)return;if(!s||s.length<2){area.setAttribute('d','');line.setAttribute('d','');return}var W=640,H=120,p=5,min=Infinity,max=-Infinity,i;for(i=0;i<s.length;i++){if(s[i]<min)min=s[i];if(s[i]>max)max=s[i]}if(!fit)min=0;var rng=max-min;if(rng<=0){min=0;rng=max||1}var n=s.length,step=(W-p*2)/(n-1),pts=[];for(i=0;i<n;i++)pts.push([p+i*step,H-p-((s[i]-min)/rng)*(H-p*2)]);var d='M'+pts.map(function(q){return q[0].toFixed(1)+' '+q[1].toFixed(1)}).join(' L');line.setAttribute('d',d);area.setAttribute('d',d+' L'+(W-p).toFixed(1)+' '+(H-p)+' L'+p+' '+(H-p)+' Z')}
 function drawGraph(s){drawPath('garea','gline',s,false)}
 function age(ts){var s=Date.now()/1000-ts;if(s<0)s=0;if(s<90)return Math.round(s)+'s ago';var m=s/60;if(m<90)return Math.round(m)+'m ago';var h=m/60;if(h<36)return Math.round(h)+'h ago';return Math.round(h/24)+'d ago'}
@@ -207,10 +205,10 @@ t('poolhr',fh(d.poolHashrate));t('netdiff',fd(d.difficulty));t('nethr',fh(d.netH
 document.getElementById('hint').innerHTML='Point miners at <b>stratum+tcp://'+esc(location.hostname)+':'+d.stratumPort+'</b> — set the worker username to a BCH address to be paid there (minus the '+d.feePct+'% fee); anything else pays the node default address.';
 var rs=d.rentSignal,rv=document.getElementById('rentverdict');
 if(rs&&rs.ok){var green=rs.verdict==='rent';rv.textContent=green?'RENT NOW':(rs.verdict==='skip'?'HOLD':'MARGINAL');rv.className='pill '+(green?'ok':'wait');
-t('rentroi',rs.roi_pct==null?'—':(rs.roi_pct>0?'+':'')+Number(rs.roi_pct).toFixed(1)+'%');
-var r1=rs.rent_hashrate_ph&&rs.rent_hashrate_ph['1h']?rs.rent_hashrate_ph['1h'].p63:null;t('rent63',r1?fh(r1*1e15):'—');
-t('rentbe',rs.breakeven_btc_per_ph_day==null?'—':Number(rs.breakeven_btc_per_ph_day).toFixed(6)+' BTC/PH·day');
-document.getElementById('rentnote').textContent=green?'BCH is +EV to rent right now — rent SHA-256 and point a rig at your node for a real block shot.':'Not +EV at the current MRR rate. The alert fires the moment BCH difficulty dips into profit.';
+RENTPRICE=Number(rs.cost_usd_per_ph_day)||Number(rs.cheapest_usd_per_ph_day)||0;
+if(rs.bch_usd)BCHUSD=Number(rs.bch_usd);
+if(rs.rigs&&rs.rigs.length){var av=0;for(var ri=0;ri<rs.rigs.length;ri++){av+=Number(rs.rigs[ri].advertised_ths)||0}AVAILPH=av/1000}else AVAILPH=green?0:null;
+if(rs.difficulty&&!CDIRTY.diff)g('cDiff').value=Math.round(rs.difficulty);
 }else if(rv){rv.textContent='—';rv.className='pill wait'}
 var m=d.mining;
 if(m&&m.ok){t('mdiff',fd(m.difficulty));t('mhr',fh(m.hashrate));t('mblk',(m.avg_block_sec/60).toFixed(1)+' min ('+m.avg_block_sec+'s)');t('mwin','last '+(m.window||(m.diff_series||[]).length)+' blocks');
@@ -218,7 +216,7 @@ drawPath('marea','mline',m.hashrate_series||m.diff_series,true);
 var br=document.getElementById('blkrows');
 if(m.blocks&&m.blocks.length){br.innerHTML=m.blocks.slice(0,12).map(function(b){
 return '<tr><td class=worker>'+b.height+'</td><td>'+esc(b.pool)+'</td><td>'+b.txs+'</td><td>'+Number(b.reward_bch).toFixed(3)+' BCH</td><td>'+age(b.time)+'</td></tr>'}).join('')}}
-var pd=(m&&m.ok&&m.difficulty)||d.difficulty;if(pd&&!CDIRTY.diff)g('cDiff').value=Math.round(pd);var pu=(m&&m.ok&&m.bch_usd)||0;if(pu&&!CDIRTY.usd)g('cUsd').value=pu.toFixed(2);calc();
+var pd=(rs&&rs.ok&&rs.difficulty)||(m&&m.ok&&m.difficulty)||d.difficulty;if(pd&&!CDIRTY.diff)g('cDiff').value=Math.round(pd);if(!BCHUSD){var pu=(m&&m.ok&&m.bch_usd)||0;if(pu)BCHUSD=pu}calc();
 LAST=d;renderRows()}
 var LAST=null,SKEY=null,SDIR=-1;
 function hv(s,k){var h=s.hashrate||{};return k==='h5'?(h['5m']||0):k==='h10'?(h['10m']||0):k==='h1h'?(h['1h']||0):(h['24h']||0)}
