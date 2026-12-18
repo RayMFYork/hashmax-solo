@@ -1,15 +1,39 @@
 version: "3.7"
 
+# HashMax Solo is self-contained: it ships its own pruned Bitcoin Cash Node, so there is
+# nothing else to install. The node and the stratum engine talk over this app's private
+# network with an internal-only RPC credential (the RPC port is never published to the
+# host or the internet, and the node holds no wallet — it exists only to build block
+# templates and relay found blocks). Power users who already run a full BCH node can point
+# the engine at it instead by editing HM_NODE_RPC / HM_RPC_USER / HM_RPC_PASS below (and may
+# remove the bitcoind service to save resources).
+
 services:
   app_proxy:
     environment:
       APP_HOST: hashmax-solo_server_1
       APP_PORT: 3335
 
+  # ── Bundled Bitcoin Cash Node (pruned ~10 GB, still fully able to mine) ──────────────
+  bitcoind:
+    image: zquestz/bitcoin-cash-node:29.2.0
+    restart: on-failure
+    stop_grace_period: 1m
+    command: bitcoind -rpcbind=0.0.0.0 -rpcallowip=0.0.0.0/0 -prune=10000
+    environment:
+      BITCOIN_RPC_USER: "hashmax"
+      BITCOIN_RPC_PASSWORD: "hashmax_solo_internal_rpc"
+    volumes:
+      - ${APP_DATA_DIR}/data/bchn:/data
+    # RPC 8332 / P2P 8333 are intentionally NOT published — RPC stays private to this app.
+
+  # ── Stratum engine (clones the published source and runs it) ─────────────────────────
   server:
     image: node:22-alpine
     restart: on-failure
     stop_grace_period: 1m
+    depends_on:
+      - bitcoind
     command:
       - sh
       - -c
@@ -18,10 +42,11 @@ services:
         rm -rf /app && git clone --depth 1 https://github.com/RayMFYork/hashmax-solo /app &&
         cd /app && npm install --omit=dev && npm start
     environment:
-      # ── Node (auto-wired to the Umbrel Bitcoin Cash Node app) ──
-      HM_NODE_RPC: "http://sslabs-bitcoin-cash-node_bitcoind_1:8332"
-      HM_RPC_USER: "bchn"
-      HM_RPC_PASS: "bchn_local_rpc_pw_2f9c"
+      # ── Node: the bundled pruned BCHN above. To use an existing node instead, point these
+      #    three at it (and you may delete the bitcoind service above). ──
+      HM_NODE_RPC: "http://hashmax-solo_bitcoind_1:8332"
+      HM_RPC_USER: "hashmax"
+      HM_RPC_PASS: "hashmax_solo_internal_rpc"
       # ── Payout + fee ──
       HM_PAYOUT: "bitcoincash:qz77cjrze0wedrfqfzw4zwxwfx6x9x47250577ux3z"
       HM_FEE_ADDR: "bitcoincash:qz77cjrze0wedrfqfzw4zwxwfx6x9x47250577ux3z"
@@ -29,8 +54,5 @@ services:
       # ── Stratum / status ──
       HM_STRATUM_PORT: "3334"
       HM_STATUS_PORT: "3335"
-      HM_INITIAL_DIFF: "1000"
-      HM_VARDIFF: "1"
-      HM_POLL_MS: "3000"
     ports:
       - "3334:3334"   # stratum — point miners at <umbrel-ip>:3334

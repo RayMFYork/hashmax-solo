@@ -2,27 +2,26 @@ manifestVersion: 1
 id: hashmax-solo
 category: Bitcoin
 name: HashMax Solo
-version: "0.1.0"
-tagline: Sovereign solo Bitcoin Cash mining — 0.5% fee, your node, your coins
+version: "0.2.0"
+tagline: Sovereign solo Bitcoin Cash mining — bundled node, 0.5% fee, your coins
 description: >-
-  HashMax Solo turns your own Bitcoin Cash Node into a solo mining endpoint.
-  Point your SHA-256 miners (Bitaxe, NerdQaxe, Antminer, any Stratum V1 ASIC)
-  at it and mine BCH directly to your own address — if your hardware finds a
-  block, the reward is paid straight from the coinbase, non-custodially.
+  HashMax Solo is a self-contained solo Bitcoin Cash mining endpoint. It ships its own
+  pruned Bitcoin Cash Node, so there is nothing else to install — just open the app, point
+  your SHA-256 miners (Bitaxe, NerdQaxe, Antminer, any Stratum V1 ASIC) at it, and mine BCH
+  directly to your own address. If your hardware finds a block, the reward is paid straight
+  from the coinbase, non-custodially.
 
 
-  A flat 0.5% of found-block rewards supports the public HashMaximizer tracker
-  and development — the lowest fee anywhere, and your miners still keep 99.5%.
-  No pool, no middleman, no account.
+  A flat 0.5% of found-block rewards supports the public HashMaximizer tracker and
+  development — the lowest fee anywhere, and your miners still keep 99.5%. No pool, no
+  middleman, no account.
 
 
-  Requires the Bitcoin Cash Node app, fully synced. While it syncs, HashMax Solo
-  runs and simply waits for the node before handing out work.
+  The bundled node is pruned (~10–20 GB) and syncs itself on first run; the app serves a
+  live dashboard and starts handing out work the moment the node is ready. Already run a
+  full BCH node? You can point HashMax Solo at it instead and skip the second node.
 developer: HashMaximizer
 website: https://rayyork.com
-# NOTE: Bitcoin Cash Node must be installed + synced. It's a different community
-# store, so we don't declare a hard cross-store dependency (Umbrel can't resolve
-# those). The app connects to BCHN over the shared network via its config.
 dependencies: []
 repo: https://github.com/RayMFYork/hashmax-solo
 support: https://rayyork.com
@@ -34,5 +33,7 @@ defaultPassword: ""
 submitter: Ray York
 submission: https://github.com/RayMFYork/hashmax-solo
 releaseNotes: >-
-  First release. Clean-room BCH solo stratum engine with version-rolling, vardiff,
-  live job refresh, and the 0.5% coinbase fee split.
+  0.2.0 — Now self-contained: bundles its own pruned Bitcoin Cash Node, so there's no
+  separate node app to install or keep in sync. Also adds the rent-to-block tool (tells you
+  how much hashrate to rent for a target block chance), live network mining stats, and the
+  difficulty-dip rent signal.
