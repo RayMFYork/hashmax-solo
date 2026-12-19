@@ -273,17 +273,34 @@ tr.off{opacity:.45}
 </section>
 <section class=section id=sec-network>
 <div class=secttitle>Network</div>
-<div class="panel hero">
-<div class=herotop><div><div class=big id=mdiff>&mdash;</div><div class=biglbl>Difficulty</div></div>
-<div style="text-align:right"><div class=big id=mhr style="color:var(--ph2)">&mdash;</div><div class=biglbl>Network hashrate</div></div></div>
-<svg class=graph id=mgraph viewBox="0 0 640 120" preserveAspectRatio=none>
-<defs><linearGradient id=mfill x1=0 y1=0 x2=0 y2=1><stop offset=0 stop-color="#27e0ff" stop-opacity=.3></stop><stop offset=1 stop-color="#27e0ff" stop-opacity=0></stop></linearGradient></defs>
-<line class=gbase x1=0 y1=119 x2=640 y2=119></line>
-<path id=marea fill="url(#mfill)"></path><path id=mline fill=none stroke="#27e0ff" stroke-width=1.6 stroke-linejoin=round></path>
-</svg>
-<div class=row style="border-top:1px solid var(--grid)"><span class=k>Difficulty &amp; hashrate trend</span><span class=v style="color:var(--dim);font-weight:400" id=mwin>last 100 blocks</span></div>
-<div class=row><span class=k>Avg block time</span><span class=v id=mblk>&mdash;</span></div>
+<div class=panel>
+<div class=row><span class=k>Rent window</span><span id=rentwin class="pill wait" style="font-size:14px;padding:5px 16px">&mdash;</span></div>
+<p class=hint id=rentwinmsg style="margin:4px 2px 12px">&mdash;</p>
 </div>
+<div class=panel>
+<div class=herotop><div><div class=big id=mblk style="color:var(--warn)">&mdash;</div><div class=biglbl>Block time &middot; recent</div></div><div style="text-align:right"><div class=biglbl>target 10:00</div><div class=v id=mwin style="color:var(--dim);font-weight:400">last 100 blocks</div></div></div>
+<svg class=graph id=btgraph viewBox="0 0 640 120" preserveAspectRatio=none>
+<defs><linearGradient id=btfill x1=0 y1=0 x2=0 y2=1><stop offset=0 stop-color="#ffcf5c" stop-opacity=.18></stop><stop offset=1 stop-color="#ffcf5c" stop-opacity=0></stop></linearGradient></defs>
+<line class=gbase x1=0 y1=119 x2=640 y2=119></line>
+<line id=btref x1=0 y1=-1 x2=640 y2=-1 stroke="#ffcf5c" stroke-width=1 stroke-dasharray="5 5" opacity=.65></line>
+<path id=btarea fill="url(#btfill)"></path><path id=btline fill=none stroke="#35ffb0" stroke-width=1.7 stroke-linejoin=round></path>
+</svg>
+<p class=hint style="margin:2px 2px 10px">Dashed line is the 10&#8209;min target. Below it (<b style="color:var(--ph)">green</b>) blocks are fast &mdash; a good time to rent. Above it (<span style="color:#ff6b6b">red</span>) they are slow &mdash; hold.</p>
+</div>
+<div class=panel>
+<div class=herotop><div><div class=big id=mdiff>&mdash;</div><div class=biglbl>Difficulty</div></div></div>
+<svg class=graph id=dgraph viewBox="0 0 640 120" preserveAspectRatio=none>
+<defs><linearGradient id=dfill x1=0 y1=0 x2=0 y2=1><stop offset=0 stop-color="#35ffb0" stop-opacity=.3></stop><stop offset=1 stop-color="#35ffb0" stop-opacity=0></stop></linearGradient></defs>
+<line class=gbase x1=0 y1=119 x2=640 y2=119></line>
+<path id=darea fill="url(#dfill)"></path><path id=dline fill=none stroke="#35ffb0" stroke-width=1.6 stroke-linejoin=round></path>
+</svg></div>
+<div class=panel>
+<div class=herotop><div><div class=big id=mhr style="color:var(--ph2)">&mdash;</div><div class=biglbl>Network hashrate</div></div></div>
+<svg class=graph id=hgraph viewBox="0 0 640 120" preserveAspectRatio=none>
+<defs><linearGradient id=hfill x1=0 y1=0 x2=0 y2=1><stop offset=0 stop-color="#27e0ff" stop-opacity=.3></stop><stop offset=1 stop-color="#27e0ff" stop-opacity=0></stop></linearGradient></defs>
+<line class=gbase x1=0 y1=119 x2=640 y2=119></line>
+<path id=harea fill="url(#hfill)"></path><path id=hline fill=none stroke="#27e0ff" stroke-width=1.6 stroke-linejoin=round></path>
+</svg></div>
 <h2 style="margin-top:22px">Recent blocks</h2>
 <div class=tbl><table><thead><tr><th>Height</th><th>Pool</th><th>Txs</th><th>Reward</th><th>Age</th></tr></thead>
 <tbody id=blkrows><tr><td class=empty colspan=5>loading network blocks&hellip;</td></tr></tbody></table></div>
@@ -403,6 +420,19 @@ t('oNote',note);
 function setupCalc(){['cProb','cDur','cDurU','cDiff'].forEach(function(id){var e=g(id);if(!e)return;e.addEventListener('input',function(){if(id==='cDiff')CDIRTY.diff=true;calc()});e.addEventListener('change',calc)})}
 function drawPath(areaId,lineId,s,fit){var area=document.getElementById(areaId),line=document.getElementById(lineId);if(!area||!line)return;if(!s||s.length<2){area.setAttribute('d','');line.setAttribute('d','');return}var W=640,H=120,p=5,min=Infinity,max=-Infinity,i;for(i=0;i<s.length;i++){if(s[i]<min)min=s[i];if(s[i]>max)max=s[i]}if(!fit)min=0;var rng=max-min;if(rng<=0){min=0;rng=max||1}var n=s.length,step=(W-p*2)/(n-1),pts=[];for(i=0;i<n;i++)pts.push([p+i*step,H-p-((s[i]-min)/rng)*(H-p*2)]);var d='M'+pts.map(function(q){return q[0].toFixed(1)+' '+q[1].toFixed(1)}).join(' L');line.setAttribute('d',d);area.setAttribute('d',d+' L'+(W-p).toFixed(1)+' '+(H-p)+' L'+p+' '+(H-p)+' Z')}
 function drawGraph(s){drawPath('garea','gline',s,false)}
+function blockTimes(blocks){if(!blocks||blocks.length<2)return [];var a=blocks.slice().sort(function(x,y){return x.height-y.height}),out=[];for(var i=1;i<a.length;i++){var d=a[i].time-a[i-1].time;out.push(d<0?0:d)}return out}
+function drawBlockTime(s){var line=g('btline'),area=g('btarea'),ref=g('btref');if(!line||!area)return;
+if(!s||s.length<2){line.setAttribute('d','');area.setAttribute('d','');if(ref){ref.setAttribute('y1',-1);ref.setAttribute('y2',-1)}return}
+var W=640,H=120,p=5,min=Infinity,max=-Infinity,i;for(i=0;i<s.length;i++){if(s[i]<min)min=s[i];if(s[i]>max)max=s[i]}
+if(600<min)min=600;if(600>max)max=600;var rng=max-min||1;
+var n=s.length,step=(W-p*2)/(n-1),pts=[];for(i=0;i<n;i++)pts.push([p+i*step,H-p-((s[i]-min)/rng)*(H-p*2)]);
+var d='M'+pts.map(function(q){return q[0].toFixed(1)+' '+q[1].toFixed(1)}).join(' L');line.setAttribute('d',d);area.setAttribute('d',d+' L'+(W-p).toFixed(1)+' '+(H-p)+' L'+p+' '+(H-p)+' Z');
+var ry=H-p-((600-min)/rng)*(H-p*2);if(ref){ref.setAttribute('y1',ry.toFixed(1));ref.setAttribute('y2',ry.toFixed(1))}
+var rec=s.slice(-6),ra=rec.reduce(function(a,b){return a+b},0)/rec.length;line.setAttribute('stroke',ra<600?'#35ffb0':'#ff6b6b')}
+function setRentWindow(sec){var win=sec>0&&sec<600,rw=g('rentwin');
+if(rw){rw.textContent=win?'RENT WINDOW':'HOLD';rw.className='pill '+(win?'ok':'wait')}
+t('rentwinmsg',win?'Blocks are landing in under 10 min — difficulty is favorable right now. Good window to rent hashrate and point it at this node.':'Blocks are taking over 10 min — difficulty is high for the hashrate online. Hold off until block times drop back under 10 min.');
+var rv=g('rentverdict');if(rv){rv.textContent=win?'RENT NOW':'HOLD';rv.className='pill '+(win?'ok':'wait')}}
 function age(ts){var s=Date.now()/1000-ts;if(s<0)s=0;if(s<90)return Math.round(s)+'s ago';var m=s/60;if(m<90)return Math.round(m)+'m ago';var h=m/60;if(h<36)return Math.round(h)+'h ago';return Math.round(h/24)+'d ago'}
 function render(d){
 var st=document.getElementById('status');st.textContent=d.status;st.className='pill '+(d.status==='mining-ready'?'ok':'wait');
@@ -425,8 +455,11 @@ if(rs.rigs&&rs.rigs.length){var av=0;for(var ri=0;ri<rs.rigs.length;ri++){av+=Nu
 if(rs.difficulty&&!CDIRTY.diff)g('cDiff').value=Math.round(rs.difficulty);
 }else if(rv){rv.textContent='—';rv.className='pill wait'}
 var m=d.mining;
-if(m&&m.ok){t('mdiff',fd(m.difficulty));t('mhr',fh(m.hashrate));t('mblk',(m.avg_block_sec/60).toFixed(1)+' min ('+m.avg_block_sec+'s)');t('mwin','last '+(m.window||(m.diff_series||[]).length)+' blocks');
-drawPath('marea','mline',m.hashrate_series||m.diff_series,true);
+if(m&&m.ok){t('mdiff',fd(m.difficulty));t('mhr',fh(m.hashrate));t('mwin','last '+(m.window||(m.diff_series||[]).length)+' blocks');
+drawPath('darea','dline',m.diff_series,true);drawPath('harea','hline',m.hashrate_series,true);
+var bt=blockTimes(m.blocks);drawBlockTime(bt);
+var rec=bt.length?bt.slice(-6):[];var ra=rec.length?rec.reduce(function(a,b){return a+b},0)/rec.length:(m.avg_block_sec||0);
+t('mblk',fdur(ra));setRentWindow(ra);
 var br=document.getElementById('blkrows');
 if(m.blocks&&m.blocks.length){br.innerHTML=m.blocks.slice(0,12).map(function(b){
 return '<tr><td class=worker>'+b.height+'</td><td>'+esc(b.pool)+'</td><td>'+b.txs+'</td><td>'+Number(b.reward_bch).toFixed(3)+' BCH</td><td>'+age(b.time)+'</td></tr>'}).join('')}}
