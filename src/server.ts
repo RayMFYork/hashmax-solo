@@ -19,6 +19,7 @@
 //   HM_REPORT_SECRET                         shared bearer secret; set = reporting ON
 //   HM_INSTANCE_ID  hashmax-solo-1           stable id for this instance's rows
 //   HM_MINING_URL   https://rayyork.com/api/bch/mining   network mining stats (trends+blocks)
+//   HM_GEO_URL      http://ip-api.com        peer-geolocation base (set empty to turn off the globe map)
 
 import http from 'node:http'
 import { RpcClient } from './rpc.js'
@@ -102,6 +103,12 @@ tr.off{opacity:.45}
 .calc select{flex:0 0 auto;width:auto}
 .verdict{margin:16px 0 4px;padding:13px 15px;border:1px solid var(--line);border-radius:10px;background:linear-gradient(180deg,rgba(53,255,176,.07),transparent);font-size:15px;line-height:1.55;color:#eafff6}
 .verdict b{color:var(--ph);font-variant-numeric:tabular-nums}
+.globe{position:relative;width:100%;height:360px;margin:14px 0 6px}
+.globe canvas{display:block;outline:none}
+.gloading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:12px;letter-spacing:.14em;text-transform:uppercase;pointer-events:none}
+.legend{display:flex;gap:18px;flex-wrap:wrap;font-size:11px;color:var(--dim);letter-spacing:.08em;padding:2px 2px 10px}
+.legend span{display:inline-flex;align-items:center;gap:7px}
+.legend i{width:9px;height:9px;border-radius:50%;display:inline-block}
 </style></head><body><div class=wrap>
 <div class=top><div class=radar><div class=cross h></div><div class=cross v></div><div class=sweep></div></div>
 <div><h1>HashMax Solo</h1><div class=sub id=sub>solo bitcoin cash &middot; live</div></div></div>
@@ -122,6 +129,15 @@ tr.off{opacity:.45}
 <div class=row><span class=k>Best share difficulty</span><span class=v id=best>&mdash;</span></div>
 <div class=row><span class=k>Blocks found</span><span class=v id=blocks>&mdash;</span></div>
 <div class=row><span class=k>Fee</span><span class=v id=fee>&mdash;</span></div>
+</div>
+<h2>Node peers</h2>
+<div class=panel>
+<div class=herotop><div><div class=big id=peern>&mdash;</div><div class=biglbl>Live connections</div></div>
+<div style="text-align:right"><div class=big id=peerio style="color:var(--ph2)">&mdash;</div><div class=biglbl>Out / in</div></div></div>
+<div class=globe id=globe><div class=gloading id=gloading>mapping the network&hellip;</div></div>
+<div class=legend><span><i style="background:var(--ph2);box-shadow:0 0 8px var(--ph2)"></i>this node</span><span><i style="background:var(--ph)"></i>outbound peer</span><span><i style="background:var(--warn)"></i>inbound peer</span></div>
+<div class=row style="border-top:1px solid var(--grid)"><span class=k>Node version</span><span class=v id=peerver>&mdash;</span></div>
+<div class=row><span class=k>Peers mapped</span><span class=v id=peerloc>&mdash;</span></div>
 </div>
 <h2>Rent to hit a block</h2>
 <div class=panel>
@@ -160,7 +176,10 @@ tr.off{opacity:.45}
 <div class=tbl><table><thead><tr><th data-sort=label>Worker</th><th data-sort=addr>Address</th><th data-sort=h5>5m</th><th data-sort=h10>10m</th><th data-sort=h1h>1h</th><th data-sort=h24>24h</th><th data-sort=accepted>Acc</th><th data-sort=rejected>Rej</th><th data-sort=bestDiff>Best</th></tr></thead>
 <tbody id=rows><tr><td class=empty colspan=9>scanning for miners&hellip;</td></tr></tbody></table></div>
 <p class=hint id=hint>&mdash;</p>
-</div><script>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/globe.gl@2.46.2/dist/globe.gl.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
+<script>
 (function(){
 function fh(h){if(!h||!isFinite(h))return '—';var u=['H/s','kH/s','MH/s','GH/s','TH/s','PH/s','EH/s'],i=0;while(h>=1000&&i<u.length-1){h/=1000;i++}return h.toFixed(2)+' '+u[i]}
 function fd(d){if(!d||!isFinite(d))return '—';var u=['','k','M','G','T','P','E'],i=0;while(d>=1000&&i<u.length-1){d/=1000;i++}return d.toFixed(2)+u[i]}
@@ -169,6 +188,37 @@ function sa(a){var b=String(a).replace(/^bitcoincash:/,'');return b.length>20?b.
 function t(id,v){var e=document.getElementById(id);if(e)e.textContent=v}
 function g(id){return document.getElementById(id)}
 function fdur(s){if(!isFinite(s)||s<=0)return '—';if(s<90)return s.toFixed(0)+' sec';var m=s/60;if(m<90)return m.toFixed(1)+' min';var h=m/60;if(h<48)return h.toFixed(1)+' hours';var dd=h/24;if(dd<60)return dd.toFixed(1)+' days';return (dd/365).toFixed(1)+' years'}
+var GLOBE=null,GLOBE_READY=false;
+function initGlobe(){
+if(GLOBE||typeof Globe==='undefined')return;
+var el=document.getElementById('globe');if(!el||!el.clientWidth)return;
+try{
+GLOBE=Globe()(el).width(el.clientWidth).height(el.clientHeight).backgroundColor('rgba(0,0,0,0)')
+.showGlobe(true).showAtmosphere(true).atmosphereColor('#35ffb0').atmosphereAltitude(.17)
+.pointLat('lat').pointLng('lon').pointColor('color').pointAltitude('alt').pointRadius('r').pointsMerge(false)
+.arcColor('color').arcStroke(.45).arcAltitudeAutoScale(.4).arcDashLength(.45).arcDashGap(.25).arcDashInitialGap(function(){return Math.random()}).arcDashAnimateTime(2600)
+.ringColor(function(){return function(q){return 'rgba(39,224,255,'+(1-q)+')'}}).ringMaxRadius(5).ringPropagationSpeed(3.2).ringRepeatPeriod(1200);
+var mat=GLOBE.globeMaterial();if(mat){if(mat.color)mat.color.set('#07140f');if(mat.emissive)mat.emissive.set('#06281e');mat.emissiveIntensity=.5;mat.shininess=4;mat.transparent=true;mat.opacity=.95}
+var c=GLOBE.controls();c.autoRotate=true;c.autoRotateSpeed=.75;c.enableZoom=false;
+GLOBE.pointOfView({lat:22,lng:-20,altitude:2.5});
+GLOBE_READY=true;
+if(typeof topojson!=='undefined'){fetch('https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/land-110m.json',{cache:'force-cache'}).then(function(r){return r.json()}).then(function(l){var f=topojson.feature(l,l.objects.land);GLOBE.hexPolygonsData(f.features).hexPolygonResolution(3).hexPolygonMargin(.45).hexPolygonUseDots(true).hexPolygonColor(function(){return 'rgba(53,255,176,.33)'}).hexPolygonAltitude(.004)}).catch(function(){})}
+window.addEventListener('resize',function(){if(GLOBE){var e=document.getElementById('globe');if(e&&e.clientWidth)GLOBE.width(e.clientWidth).height(e.clientHeight)}});
+}catch(e){GLOBE=null}
+}
+function updateGlobe(pi){
+if(!GLOBE_READY)initGlobe();
+if(!GLOBE||!pi)return;
+var home=pi.home,pts=[],arcs=[];
+(pi.peers||[]).forEach(function(p){
+if(p.lat==null||p.lon==null)return;
+pts.push({lat:p.lat,lon:p.lon,color:p.inbound?'#ffcf5c':'#35ffb0',alt:.008,r:.26});
+if(home)arcs.push({startLat:home.lat,startLng:home.lon,endLat:p.lat,endLng:p.lon,color:[p.inbound?'rgba(255,207,92,0)':'rgba(53,255,176,0)',p.inbound?'rgba(255,207,92,.8)':'rgba(39,224,255,.85)']});
+});
+if(home)pts.push({lat:home.lat,lon:home.lon,color:'#27e0ff',alt:.02,r:.5});
+GLOBE.pointsData(pts).arcsData(arcs);
+if(home)GLOBE.ringsData([{lat:home.lat,lng:home.lon}]);
+}
 var CDIRTY={diff:false};
 var BCHUSD=0,RENTPRICE=0,AVAILPH=null;
 function calc(){
@@ -203,6 +253,10 @@ t('job',d.jobHeight==null?'—':d.jobHeight);
 t('miners',d.miners);t('best',fd(d.bestDiff));t('blocks',d.blocks);t('fee',d.feePct+'%');
 t('poolhr',fh(d.poolHashrate));t('netdiff',fd(d.difficulty));t('nethr',fh(d.netHashrate));drawGraph(d.series);
 document.getElementById('hint').innerHTML='Point miners at <b>stratum+tcp://'+esc(location.hostname)+':'+d.stratumPort+'</b> — set the worker username to a BCH address to be paid there (minus the '+d.feePct+'% fee); anything else pays the node default address.';
+var pi=d.peers;
+if(pi&&pi.ok){t('peern',pi.total);t('peerio',pi.outbound+' / '+pi.inbound);t('peerver',pi.subversion?esc(String(pi.subversion).replace(/\//g,'')):'—');t('peerloc',pi.located+' of '+pi.total+' mapped');
+var gl=document.getElementById('gloading');if(gl)gl.style.display=(pi.located>0?'none':'flex');
+updateGlobe(pi);}
 var rs=d.rentSignal,rv=document.getElementById('rentverdict');
 if(rs&&rs.ok){var green=rs.verdict==='rent';rv.textContent=green?'RENT NOW':(rs.verdict==='skip'?'HOLD':'MARGINAL');rv.className='pill '+(green?'ok':'wait');
 RENTPRICE=Number(rs.cost_usd_per_ph_day)||Number(rs.cheapest_usd_per_ph_day)||0;
@@ -336,6 +390,71 @@ async function main() {
   }
   pullMining(); setInterval(pullMining, 60_000)
 
+  // Node peers → the globe. Pull the node's live P2P connections (getpeerinfo), geolocate each
+  // peer's IP once (cached — IPs don't move) and expose only coarse location, never the raw peer
+  // IPs, so the dashboard can draw who this node is wired to across the world.
+  let peerInfo: unknown = null
+  const geoCache = new Map<string, { lat: number; lon: number; city?: string; country?: string; cc?: string } | null>()
+  let homeGeo: { lat: number; lon: number; city?: string; country?: string } | null = null
+  const geoBase = (env('HM_GEO_URL', 'http://ip-api.com') || '').replace(/\/$/, '')  // free, no key; empty = off
+  const peerHost = (addr: string): string | null => {
+    if (!addr) return null
+    const m6 = addr.match(/^\[(.+)\]:\d+$/)
+    let h = addr
+    if (m6) h = m6[1]
+    else { const parts = addr.split(':'); h = parts.length === 2 ? parts[0] : addr.replace(/:\d+$/, '') }
+    if (!h || h.endsWith('.onion') || h.endsWith('.i2p')) return null
+    return h
+  }
+  const geolocate = async (ips: string[]) => {
+    if (!geoBase) return
+    const miss = ips.filter(ip => ip && !geoCache.has(ip))
+    for (let i = 0; i < miss.length; i += 100) {
+      const batch = miss.slice(i, i + 100)
+      try {
+        const r = await fetch(`${geoBase}/batch?fields=status,lat,lon,city,country,countryCode,query`, {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(batch), signal: AbortSignal.timeout(9000),
+        })
+        if (r.ok) {
+          const arr = await r.json() as any[]
+          for (const q of batch) geoCache.set(q, null)
+          for (const g of arr) if (g && g.status === 'success') geoCache.set(g.query, { lat: g.lat, lon: g.lon, city: g.city, country: g.country, cc: g.countryCode })
+        }
+      } catch {}
+    }
+  }
+  const pullPeers = async () => {
+    try {
+      const peers = await rpc.call('getpeerinfo') as any[]
+      let subversion: string | null = null
+      try { const n = await rpc.call('getnetworkinfo'); subversion = n?.subversion ?? null } catch {}
+      if (!homeGeo && geoBase) {
+        try {
+          const r = await fetch(`${geoBase}/json/?fields=status,lat,lon,city,country`, { signal: AbortSignal.timeout(9000) })
+          if (r.ok) { const g = await r.json() as any; if (g.status === 'success') homeGeo = { lat: g.lat, lon: g.lon, city: g.city, country: g.country } }
+        } catch {}
+      }
+      const hosts = [...new Set(peers.map(p => peerHost(p.addr)).filter(Boolean) as string[])]
+      await geolocate(hosts)
+      let inbound = 0, outbound = 0, located = 0
+      const pts = peers.map(p => {
+        if (p.inbound) inbound++; else outbound++
+        const h = peerHost(p.addr); const geo = h ? geoCache.get(h) : null
+        if (geo) located++
+        return {
+          inbound: !!p.inbound,
+          subver: String(p.subver || '').replace(/\//g, '') || null,
+          ping: p.pingtime != null ? Math.round(p.pingtime * 1000) : null,
+          lat: geo ? geo.lat : null, lon: geo ? geo.lon : null,
+          city: geo ? geo.city : null, country: geo ? geo.country : null, cc: geo ? geo.cc : null,
+        }
+      })
+      peerInfo = { ok: true, total: peers.length, inbound, outbound, located, subversion, home: homeGeo, peers: pts }
+    } catch { /* keep last good */ }
+  }
+  pullPeers(); setInterval(pullPeers, 60_000)
+
   // status page — a live, sonar-styled dashboard. The HTML shell is static; it polls
   // /stats.json and re-renders, so rigs don't flicker on every reload.
   http.createServer(async (req, res) => {
@@ -364,6 +483,7 @@ async function main() {
         workers: server.minerStats(),
         rentSignal,
         mining,
+        peers: peerInfo,
       }
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
       res.end(JSON.stringify(data))
