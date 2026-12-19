@@ -26,6 +26,7 @@ import http from 'node:http'
 import { RpcClient } from './rpc.js'
 import { JobManager } from './jobmanager.js'
 import { StratumServer } from './stratum.js'
+import { loadCreds, saveCreds, clearCreds, whoami, getBalance, searchRigs, normRig, ensureProfile, createRental } from './mrr.js'
 
 const env = (k: string, d?: string) => process.env[k] ?? d
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
@@ -43,6 +44,15 @@ async function retry<T>(label: string, fn: () => Promise<T>): Promise<T> {
     try { return await fn() }
     catch (e) { console.log(`${label}: ${(e as Error).message} — retrying (${i})…`); await sleep(Math.min(5000, 1000 * i)) }
   }
+}
+
+function readBody(req: http.IncomingMessage): Promise<any> {
+  return new Promise((resolve) => {
+    let b = ''
+    req.on('data', c => { b += c; if (b.length > 100000) req.destroy() })
+    req.on('end', () => { try { resolve(JSON.parse(b || '{}')) } catch { resolve({}) } })
+    req.on('error', () => resolve({}))
+  })
 }
 
 const STATUS_PAGE = `<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
@@ -211,6 +221,25 @@ tr.off{opacity:.45}
 <section class=section id=sec-rent>
 <div class=secttitle>Rent to mine</div>
 <div class=panel>
+<div class=row><span class=k>MiningRigRentals</span><span id=mrrstat class="pill wait">not connected</span></div>
+<div id=mrrconn>
+<p class=hint style="margin:4px 0 12px">Connect your MiningRigRentals account to rent hashrate and point it at this node in one click. Your API key stays on this device &mdash; it is never sent anywhere but MiningRigRentals.</p>
+<div class=calc>
+<label>API key<div class=inrow><input id=mrrkey type=text autocomplete=off spellcheck=false></div></label>
+<label>API secret<div class=inrow><input id=mrrsecret type=password autocomplete=off></div></label>
+<label style="grid-column:1/-1">Public stratum endpoint &mdash; where rented rigs connect<div class=inrow><input id=mrrstratum type=text autocomplete=off spellcheck=false placeholder="your-public-ip-or-domain:3334"></div></label>
+</div>
+<button class=btn id=mrrconnect type=button>Connect MiningRigRentals</button>
+<p class=hint id=mrrconnmsg style="margin-top:10px"></p>
+</div>
+<div id=mrracct style="display:none">
+<div class=row><span class=k>Account</span><span class=v id=mrruser>&mdash;</span></div>
+<div class=row><span class=k>BTC balance</span><span class=v id=mrrbal>&mdash;</span></div>
+<div class=row><span class=k>Rigs connect to</span><span class=v id=mrrep>&mdash;</span></div>
+<button class=btn id=mrrdisc type=button style="border-color:var(--warn);color:var(--warn);text-shadow:none">Disconnect</button>
+</div>
+</div>
+<div class=panel>
 <div class=row><span class=k>Right now</span><span id=rentverdict class="pill wait">&mdash;</span></div>
 <p class=hint style="margin:4px 0 14px">Pick how sure you want to be and how long you will run it. We size the rental to the live BCH difficulty and send you straight to MiningRigRentals to rent it.</p>
 <div class=calc>
@@ -226,6 +255,20 @@ tr.off{opacity:.45}
 <div class=row><span class=k>Discounted hashrate on MRR now</span><span class=v id=oAvail>&mdash;</span></div>
 <a class=btn id=rentbtn href="https://www.miningrigrentals.com/rigs/sha256ab?ref=2755749" target=_blank rel=noopener>Rent SHA&#8209;256 ASICBoost hashrate on MRR &rarr;</a>
 <p class=hint id=oNote style="margin-top:12px">&mdash;</p>
+</div>
+<div class=panel id=onerent style="display:none">
+<div class=row><span class=k>One&#8209;click rent</span><span class=v style="color:var(--dim);font-weight:400">sized from your target above</span></div>
+<p class=hint style="margin:4px 0 12px">Rents enough hashrate to match the target you set above and points it straight at this node. Review the plan, then confirm.</p>
+<button class=btn id=planbtn type=button>Get rental plan</button>
+<div id=planout style="display:none;margin-top:4px">
+<div class=row><span class=k>Rigs</span><span class=v id=plrigs>&mdash;</span></div>
+<div class=row><span class=k>Total hashrate</span><span class=v id=plth>&mdash;</span></div>
+<div class=row><span class=k>Duration</span><span class=v id=plhours>&mdash;</span></div>
+<div class=row><span class=k>Total cost</span><span class=v id=plcost>&mdash;</span></div>
+<p class=hint id=planmsg style="margin:10px 0"></p>
+<button class=btn id=confirmbtn type=button style="border-color:var(--warn);color:var(--warn);text-shadow:none">Confirm &amp; rent &mdash; spends your BTC</button>
+</div>
+<div id=rentresult style="display:none;margin-top:4px"></div>
 </div>
 </section>
 <section class=section id=sec-network>
@@ -303,6 +346,37 @@ el.innerHTML=h;el.scrollLeft=el.scrollWidth;
 if(a.length>1)t('chainavg','avg '+fgap((a[a.length-1].time-a[0].time)/(a.length-1))+' / block')}
 function showSec(name){var s=document.querySelectorAll('.section');for(var i=0;i<s.length;i++)s[i].classList.toggle('on',s[i].id==='sec-'+name);var n=document.querySelectorAll('.navitem');for(var j=0;j<n.length;j++)n[j].classList.toggle('active',n[j].getAttribute('data-sec')===name);if(name==='node'){initGlobe();if(LAST&&LAST.peers)updateGlobe(LAST.peers);setTimeout(function(){if(GLOBE){var e=document.getElementById('globe');if(e&&e.clientWidth)GLOBE.width(e.clientWidth).height(e.clientHeight)}},60)}try{history.replaceState(null,'','#'+name)}catch(e){}}
 function setupNav(){var n=document.querySelectorAll('.navitem');for(var i=0;i<n.length;i++){(function(b){b.addEventListener('click',function(){showSec(b.getAttribute('data-sec'))})})(n[i])}var hsh=(location.hash||'').replace('#','');var ok=['overview','miners','node','rent','network'];showSec(ok.indexOf(hsh)>=0?hsh:'overview')}
+function mrrStatus(){fetch('mrr/status',{cache:'no-store'}).then(function(r){return r.json()}).then(function(s){var st=g('mrrstat');if(!st)return;
+if(s.connected){st.textContent=s.authError?'auth error':'connected';st.className='pill '+(s.authError?'wait':'ok');g('mrrconn').style.display='none';g('mrracct').style.display='';g('onerent').style.display='';
+t('mrruser',s.username||(s.authError?s.authError:'—'));
+var bal='—';if(s.balance){var bb=s.balance.BTC||s.balance.btc;if(bb!=null){var cv=(bb&&typeof bb==='object')?(bb.confirmed!=null?bb.confirmed:bb.balance):bb;if(cv!=null)bal=cv+' BTC'}}t('mrrbal',bal);
+t('mrrep',s.stratum||'not set — add it to rent');
+}else{st.textContent='not connected';st.className='pill wait';g('mrrconn').style.display='';g('mrracct').style.display='none';g('onerent').style.display='none'}
+}).catch(function(){})}
+function mrrConnect(){var k=g('mrrkey').value.trim(),s=g('mrrsecret').value.trim(),ep=g('mrrstratum').value.trim();if(!k||!s){g('mrrconnmsg').textContent='Enter your API key and secret.';return}
+var btn=g('mrrconnect');btn.disabled=true;g('mrrconnmsg').textContent='Connecting…';
+fetch('mrr/connect',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({key:k,secret:s,stratum:ep})}).then(function(r){return r.json()}).then(function(res){btn.disabled=false;
+if(res.connected){g('mrrkey').value='';g('mrrsecret').value='';g('mrrconnmsg').textContent='';mrrStatus()}else g('mrrconnmsg').textContent='Could not connect: '+(res.error||'unknown');
+}).catch(function(){btn.disabled=false;g('mrrconnmsg').textContent='Connection failed.'})}
+function mrrDisconnect(){fetch('mrr/disconnect',{method:'POST'}).then(function(){mrrStatus()}).catch(function(){})}
+var PLAN=null;
+function getPlan(){var p=parseFloat(g('cProb').value)||0.9,t2=(parseFloat(g('cDur').value)||0)*parseFloat(g('cDurU').value),D=parseFloat(g('cDiff').value)||0;
+g('planout').style.display='';g('rentresult').style.display='none';
+if(t2<=0||D<=0){g('planmsg').textContent='Set a target chance and duration above first.';PLAN=null;return}
+var Hneed=-Math.log(1-p)*D*4294967296/t2,ph=Hneed/1e15,hours=t2/3600;
+g('planmsg').textContent='Finding rigs…';
+fetch('mrr/quote',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({ph:ph,hours:hours})}).then(function(r){return r.json()}).then(function(q){
+if(q.error){g('planmsg').textContent='Quote failed: '+q.error;PLAN=null;return}
+PLAN={rigIds:q.rigs.map(function(r){return r.id}),hours:q.hours};
+t('plrigs',q.rigs.length+' rig'+(q.rigs.length===1?'':'s'));t('plth',fh(q.gotTh*1e12));t('plhours',fdur(q.hours*3600));t('plcost',Number(q.totalBtc).toFixed(6)+' BTC');
+g('planmsg').innerHTML=q.enough?'Covers your target. <b>Confirm</b> below places the rental and charges your MRR BTC balance.':'Only '+fh(q.gotTh*1e12)+' available right now — this is a partial fill for a smaller shot.';
+}).catch(function(){g('planmsg').textContent='Quote failed.';PLAN=null})}
+function doRent(){if(!PLAN||!PLAN.rigIds.length)return;var b=g('confirmbtn');b.disabled=true;b.textContent='Placing…';
+fetch('mrr/rent',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(PLAN)}).then(function(r){return r.json()}).then(function(res){b.disabled=false;b.textContent='Confirm & rent — spends your BTC';var rr=g('rentresult');rr.style.display='';
+if(res.error){rr.innerHTML='<p class=hint style="color:var(--warn)">Rent failed: '+esc(res.error)+'</p>';return}
+rr.innerHTML='<p class=hint style="color:var(--ph)">Placed '+res.placed+' rental'+(res.placed===1?'':'s')+'. The rented hashrate will connect to this node; any block it finds pays you minus the 0.5% fee.</p>';mrrStatus();
+}).catch(function(){b.disabled=false;b.textContent='Confirm & rent — spends your BTC';var rr=g('rentresult');rr.style.display='';rr.innerHTML='<p class=hint style="color:var(--warn)">Rent request failed.</p>'})}
+function setupMrr(){var a=g('mrrconnect');if(a)a.addEventListener('click',mrrConnect);var b=g('mrrdisc');if(b)b.addEventListener('click',mrrDisconnect);var c=g('planbtn');if(c)c.addEventListener('click',getPlan);var d=g('confirmbtn');if(d)d.addEventListener('click',doRent);mrrStatus();setInterval(mrrStatus,30000)}
 var CDIRTY={diff:false};
 var BCHUSD=0,RENTPRICE=0,AVAILPH=null;
 function calc(){
@@ -376,7 +450,7 @@ th.addEventListener('click',function(){if(SKEY===k)SDIR=-SDIR;else{SKEY=k;SDIR=i
 for(var j=0;j<ths.length;j++){ths[j].classList.remove('sorted');var a=ths[j].querySelector('.ar');if(a)a.remove()}
 th.classList.add('sorted');var sp=document.createElement('span');sp.className='ar';sp.textContent=SDIR<0?'▼':'▲';th.appendChild(sp);renderRows()})})(ths[i])}}
 function tick(){fetch('stats.json',{cache:'no-store'}).then(function(r){return r.json()}).then(render).catch(function(){})}
-setupSort();setupCalc();setupNav();tick();setInterval(tick,3000)})();
+setupSort();setupCalc();setupNav();setupMrr();tick();setInterval(tick,3000)})();
 </script></body></html>`
 
 async function main() {
@@ -597,6 +671,61 @@ async function main() {
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
       res.end(JSON.stringify(data))
       return
+    }
+    // ---- MiningRigRentals one-click rent (Option A) ----
+    const jres = (code: number, obj: unknown) => { res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(obj)) }
+    if (path.endsWith('/mrr/status')) {
+      const c = loadCreds()
+      const out: any = { connected: !!c }
+      if (c) {
+        out.stratum = c.stratumHost ? `${c.stratumHost}:${c.stratumPort}` : null
+        out.hasProfile = !!c.profileId
+        try { const w = await whoami(c); out.username = w?.username ?? w?.user ?? null; out.permissions = w?.permissions ?? null } catch (e) { out.authError = (e as Error).message }
+        try { out.balance = await getBalance(c) } catch {}
+      }
+      return jres(200, out)
+    }
+    if (path.endsWith('/mrr/connect') && req.method === 'POST') {
+      const body = await readBody(req)
+      const key = String(body.key || '').trim(), secret = String(body.secret || '').trim()
+      if (!key || !secret) return jres(400, { error: 'API key and secret are required' })
+      const creds: any = { key, secret }
+      const sh = String(body.stratum || '').trim().replace(/^stratum\+tcp:\/\//, '')
+      if (sh) { const parts = sh.split(':'); creds.stratumHost = parts[0]; creds.stratumPort = Number(parts[1]) || stratumPort }
+      try { const w = await whoami(creds); saveCreds(creds); return jres(200, { connected: true, username: w?.username ?? w?.user ?? null, permissions: w?.permissions ?? null }) }
+      catch (e) { return jres(400, { error: (e as Error).message }) }
+    }
+    if (path.endsWith('/mrr/disconnect') && req.method === 'POST') { clearCreds(); return jres(200, { connected: false }) }
+    if (path.endsWith('/mrr/quote') && req.method === 'POST') {
+      const c = loadCreds(); if (!c) return jres(400, { error: 'not connected' })
+      const body = await readBody(req)
+      const ph = Number(body.ph) || 0, hours = Number(body.hours) || 0
+      if (ph <= 0 || hours <= 0) return jres(400, { error: 'need a positive hashrate and duration' })
+      const needTh = ph * 1000
+      try {
+        const rigs = (await searchRigs(c, { count: 100 })).map(normRig).filter(Boolean) as Array<ReturnType<typeof normRig> & object>
+        const chosen: any[] = []; let gotTh = 0
+        for (const r of rigs as any[]) { if (!r || r.th <= 0) continue; if (r.maxhours && hours > r.maxhours) continue; if (r.minhours && hours < r.minhours) continue; chosen.push(r); gotTh += r.th; if (gotTh >= needTh) break }
+        const out = chosen.map(r => ({ id: r.id, name: r.name, th: r.th, btc: r.btcPerThDay * r.th * (hours / 24) }))
+        const totalBtc = out.reduce((s, r) => s + r.btc, 0)
+        return jres(200, { needTh, gotTh, hours, enough: gotTh >= needTh, totalBtc, rigs: out })
+      } catch (e) { return jres(400, { error: (e as Error).message }) }
+    }
+    if (path.endsWith('/mrr/rent') && req.method === 'POST') {
+      const c = loadCreds(); if (!c) return jres(400, { error: 'not connected' })
+      const body = await readBody(req)
+      const rigIds = (Array.isArray(body.rigIds) ? body.rigIds : []).map(Number).filter(Boolean)
+      const hours = Number(body.hours) || 0
+      if (!rigIds.length || hours <= 0) return jres(400, { error: 'nothing to rent' })
+      try {
+        const profileId = await ensureProfile(c, payout!)
+        const results: any[] = []
+        for (const rid of rigIds) {
+          try { const r = await createRental(c, rid, hours, profileId); results.push({ rig: rid, ok: true, rental: r?.id ?? r?.rental ?? null }) }
+          catch (e) { results.push({ rig: rid, ok: false, error: (e as Error).message }) }
+        }
+        return jres(200, { placed: results.filter(r => r.ok).length, results })
+      } catch (e) { return jres(400, { error: (e as Error).message }) }
     }
     res.writeHead(200, { 'content-type': 'text/html' })
     res.end(STATUS_PAGE)

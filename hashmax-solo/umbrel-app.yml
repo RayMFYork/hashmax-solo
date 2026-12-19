@@ -2,7 +2,7 @@ manifestVersion: 1
 id: hashmax-solo
 category: Bitcoin
 name: HashMax Solo
-version: "0.2.0"
+version: "0.3.0"
 tagline: Sovereign solo Bitcoin Cash mining — bundled node, 0.5% fee, your coins
 description: >-
   HashMax Solo is a self-contained solo Bitcoin Cash mining endpoint. It ships its own
@@ -33,7 +33,8 @@ defaultPassword: ""
 submitter: Ray York
 submission: https://github.com/RayMFYork/hashmax-solo
 releaseNotes: >-
-  0.2.0 — Now self-contained: bundles its own pruned Bitcoin Cash Node, so there's no
-  separate node app to install or keep in sync. Also adds the rent-to-block tool (tells you
-  how much hashrate to rent for a target block chance), live network mining stats, and the
-  difficulty-dip rent signal.
+  0.3.0 — Redesigned dashboard with a sidebar (Overview, Miners, Node, Rent to mine, Network),
+  Best Share Difficulty featured with how-close-to-a-block context, and a live rotating globe of
+  the node's peers with a block-chain timeline. New: one-click renting — connect your
+  MiningRigRentals account and rent hashrate pointed straight at this node (your API key stays on
+  your device). Updating keeps your synced node.

@@ -54,5 +54,10 @@ services:
       # ── Stratum / status ──
       HM_STRATUM_PORT: "3334"
       HM_STATUS_PORT: "3335"
+      # ── Persistent state (MiningRigRentals API key for one-click rent lives here, on this
+      #    box only — never transmitted anywhere but MiningRigRentals itself). ──
+      HM_STATE_DIR: "/state"
+    volumes:
+      - ${APP_DATA_DIR}/data/state:/state
     ports:
       - "3334:3334"   # stratum — point miners at <umbrel-ip>:3334
