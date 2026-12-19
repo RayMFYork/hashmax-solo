@@ -20,6 +20,7 @@
 //   HM_INSTANCE_ID  hashmax-solo-1           stable id for this instance's rows
 //   HM_MINING_URL   https://rayyork.com/api/bch/mining   network mining stats (trends+blocks)
 //   HM_GEO_URL      http://ip-api.com        peer-geolocation base (set empty to turn off the globe map)
+//   HM_CHAIN_BLOCKS 15                       how many recent blocks to show in the chain strip
 
 import http from 'node:http'
 import { RpcClient } from './rpc.js'
@@ -109,6 +110,20 @@ tr.off{opacity:.45}
 .legend{display:flex;gap:18px;flex-wrap:wrap;font-size:11px;color:var(--dim);letter-spacing:.08em;padding:2px 2px 10px}
 .legend span{display:inline-flex;align-items:center;gap:7px}
 .legend i{width:9px;height:9px;border-radius:50%;display:inline-block}
+#chain{display:flex;align-items:center;overflow-x:auto;padding:18px 2px 14px}
+#chain::-webkit-scrollbar{height:6px}#chain::-webkit-scrollbar-thumb{background:var(--line);border-radius:3px}
+.blk{flex:none;width:78px;text-align:center;border:1px solid var(--line);border-radius:10px;padding:10px 6px;background:linear-gradient(180deg,rgba(53,255,176,.08),transparent);box-shadow:inset 0 0 20px rgba(53,255,176,.05)}
+.blk.tip{border-color:var(--ph);box-shadow:0 0 14px rgba(53,255,176,.35);animation:pulse 1.7s ease-in-out infinite}
+.bh{color:#eafff6;font-weight:600;font-size:13px;font-variant-numeric:tabular-nums}
+.bt{color:var(--dim);font-size:10px;margin-top:3px}
+.ba{color:var(--ph2);font-size:10px;margin-top:4px}
+.clink{flex:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;width:64px}
+.clink .cline{width:100%;height:2px;border-radius:2px}
+.clink .clbl{font-size:10px;letter-spacing:.03em;white-space:nowrap}
+.clink.fast .cline{background:var(--ph)}.clink.fast .clbl{color:var(--ph)}
+.clink.norm .cline{background:#2aa17e}.clink.norm .clbl{color:var(--dim)}
+.clink.slow .cline{background:var(--warn)}.clink.slow .clbl{color:var(--warn)}
+.clink.vslow .cline{background:#ff6b6b}.clink.vslow .clbl{color:#ff6b6b}
 </style></head><body><div class=wrap>
 <div class=top><div class=radar><div class=cross h></div><div class=cross v></div><div class=sweep></div></div>
 <div><h1>HashMax Solo</h1><div class=sub id=sub>solo bitcoin cash &middot; live</div></div></div>
@@ -138,6 +153,12 @@ tr.off{opacity:.45}
 <div class=legend><span><i style="background:var(--ph2);box-shadow:0 0 8px var(--ph2)"></i>this node</span><span><i style="background:var(--ph)"></i>outbound peer</span><span><i style="background:var(--warn)"></i>inbound peer</span></div>
 <div class=row style="border-top:1px solid var(--grid)"><span class=k>Node version</span><span class=v id=peerver>&mdash;</span></div>
 <div class=row><span class=k>Peers mapped</span><span class=v id=peerloc>&mdash;</span></div>
+</div>
+<h2>Block chain</h2>
+<div class=panel>
+<div class=row style="border-bottom:1px solid var(--grid)"><span class=k>Latest blocks &middot; time between</span><span class=v id=chainavg style="color:var(--dim);font-weight:400">&mdash;</span></div>
+<div id=chain><div class=empty style="padding:14px">waiting for blocks&hellip;</div></div>
+<p class=hint style="margin:2px 2px 12px">Each gap is how long that block took to find. Target is ~10 min &mdash; <b style="color:var(--ph)">green</b> faster, <span style="color:var(--warn)">amber</span>/<span style="color:#ff6b6b">red</span> slower.</p>
 </div>
 <h2>Rent to hit a block</h2>
 <div class=panel>
@@ -219,6 +240,17 @@ if(home)pts.push({lat:home.lat,lon:home.lon,color:'#27e0ff',alt:.02,r:.5});
 GLOBE.pointsData(pts).arcsData(arcs);
 if(home)GLOBE.ringsData([{lat:home.lat,lng:home.lon}]);
 }
+function fgap(s){s=Math.max(0,Math.round(s));if(s<60)return s+'s';var m=Math.floor(s/60),r=s%60;if(m<60)return m+'m'+(r?(' '+(r<10?'0':'')+r+'s'):'');var h=Math.floor(m/60);m=m%60;return h+'h'+(m?(' '+m+'m'):'')}
+function ivClass(s){if(s<300)return 'fast';if(s<900)return 'norm';if(s<1800)return 'slow';return 'vslow'}
+function renderChain(cb){
+var el=document.getElementById('chain');if(!el)return;
+if(!cb||!cb.length){el.innerHTML='<div class=empty style="padding:14px">waiting for blocks…</div>';return}
+var a=cb.slice().sort(function(x,y){return x.height-y.height}),h='';
+for(var i=0;i<a.length;i++){var b=a[i];
+if(i>0){var iv=b.time-a[i-1].time;if(iv<0)iv=0;h+='<div class="clink '+ivClass(iv)+'"><span class=clbl>'+fgap(iv)+'</span><span class=cline></span></div>'}
+h+='<div class="blk'+(i===a.length-1?' tip':'')+'"><div class=bh>#'+b.height+'</div><div class=bt>'+(b.ntx||0)+' tx</div><div class=ba>'+age(b.time)+'</div></div>'}
+el.innerHTML=h;el.scrollLeft=el.scrollWidth;
+if(a.length>1)t('chainavg','avg '+fgap((a[a.length-1].time-a[0].time)/(a.length-1))+' / block')}
 var CDIRTY={diff:false};
 var BCHUSD=0,RENTPRICE=0,AVAILPH=null;
 function calc(){
@@ -257,6 +289,7 @@ var pi=d.peers;
 if(pi&&pi.ok){t('peern',pi.total);t('peerio',pi.outbound+' / '+pi.inbound);t('peerver',pi.subversion?esc(String(pi.subversion).replace(/\//g,'')):'—');t('peerloc',pi.located+' of '+pi.total+' mapped');
 var gl=document.getElementById('gloading');if(gl)gl.style.display=(pi.located>0?'none':'flex');
 updateGlobe(pi);}
+if(d.chainBlocks)renderChain(d.chainBlocks);
 var rs=d.rentSignal,rv=document.getElementById('rentverdict');
 if(rs&&rs.ok){var green=rs.verdict==='rent';rv.textContent=green?'RENT NOW':(rs.verdict==='skip'?'HOLD':'MARGINAL');rv.className='pill '+(green?'ok':'wait');
 RENTPRICE=Number(rs.cost_usd_per_ph_day)||Number(rs.cheapest_usd_per_ph_day)||0;
@@ -455,6 +488,28 @@ async function main() {
   }
   pullPeers(); setInterval(pullPeers, 60_000)
 
+  // Recent chain → the block-train under the globe. Pull the last N block headers straight from
+  // our own node so the inter-block times are real (BCH's ASERT retarget makes them swing a lot).
+  let chainBlocks: unknown = null
+  const chainN = Math.max(2, Math.min(40, Number(env('HM_CHAIN_BLOCKS', '15'))))
+  const pullChain = async () => {
+    try {
+      const info = await rpc.call('getblockchaininfo')
+      const tip = Number(info.blocks)
+      if (!tip) return
+      const out: Array<{ height: number; time: number; ntx: number }> = []
+      for (let h = Math.max(0, tip - chainN + 1); h <= tip; h++) {
+        try {
+          const hash = await rpc.call('getblockhash', [h])
+          const hdr = await rpc.call('getblockheader', [hash])
+          out.push({ height: h, time: Number(hdr.time), ntx: Number(hdr.nTx ?? 0) })
+        } catch {}
+      }
+      if (out.length) chainBlocks = out
+    } catch {}
+  }
+  pullChain(); setInterval(pullChain, 30_000)
+
   // status page — a live, sonar-styled dashboard. The HTML shell is static; it polls
   // /stats.json and re-renders, so rigs don't flicker on every reload.
   http.createServer(async (req, res) => {
@@ -484,6 +539,7 @@ async function main() {
         rentSignal,
         mining,
         peers: peerInfo,
+        chainBlocks,
       }
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
       res.end(JSON.stringify(data))
