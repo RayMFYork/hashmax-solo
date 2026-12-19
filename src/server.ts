@@ -49,27 +49,39 @@ const STATUS_PAGE = `<!doctype html><html lang=en><head><meta charset=utf-8><met
 <title>HashMax Solo</title><style>
 :root{--bg:#03110c;--grid:rgba(53,255,176,.08);--line:rgba(53,255,176,.2);--ph:#35ffb0;--ph2:#27e0ff;--dim:#5e9281;--txt:#c6ffe9;--warn:#ffcf5c}
 *{box-sizing:border-box}
-body{margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;min-height:100vh;color:var(--txt);
-background:radial-gradient(1200px 600px at 82% -12%,rgba(39,224,255,.09),transparent 60%),radial-gradient(900px 520px at 8% 112%,rgba(53,255,176,.09),transparent 60%),var(--bg);background-attachment:fixed}
-.wrap{max-width:920px;margin:0 auto;padding:26px 16px 70px}
-.top{display:flex;align-items:center;gap:18px;margin-bottom:6px}
-h1{font-size:21px;letter-spacing:.16em;color:var(--ph);text-shadow:0 0 16px rgba(53,255,176,.45);margin:0;text-transform:uppercase}
-.sub{color:var(--dim);font-size:11px;letter-spacing:.26em;text-transform:uppercase;margin-top:3px}
-.radar{position:relative;width:56px;height:56px;border-radius:50%;flex:none;border:1px solid var(--line);overflow:hidden;background:radial-gradient(circle,rgba(53,255,176,.08),transparent 72%)}
+body{margin:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;min-height:100vh;color:var(--txt);background:radial-gradient(1200px 600px at 82% -12%,rgba(39,224,255,.09),transparent 60%),radial-gradient(900px 520px at 8% 112%,rgba(53,255,176,.09),transparent 60%),var(--bg);background-attachment:fixed}
+.app{display:flex;min-height:100vh}
+.side{width:212px;flex:none;border-right:1px solid var(--line);padding:22px 14px;display:flex;flex-direction:column;gap:5px;position:sticky;top:0;height:100vh;background:linear-gradient(180deg,rgba(53,255,176,.04),transparent)}
+.brand{display:flex;align-items:center;gap:12px;margin-bottom:18px;padding:0 4px}
+.bname{font-size:15px;letter-spacing:.11em;color:var(--ph);text-transform:uppercase;text-shadow:0 0 14px rgba(53,255,176,.4);line-height:1.15}
+.bsub{color:var(--dim);font-size:9px;letter-spacing:.18em;text-transform:uppercase;margin-top:3px}
+.nav{display:flex;flex-direction:column;gap:3px}
+.navitem{appearance:none;background:none;border:1px solid transparent;border-radius:9px;color:var(--dim);font:inherit;font-size:13px;letter-spacing:.05em;text-align:left;padding:10px 13px;cursor:pointer;transition:.15s;text-transform:uppercase}
+.navitem:hover{color:var(--txt);background:rgba(53,255,176,.05)}
+.navitem.active{color:var(--ph);border-color:var(--line);background:linear-gradient(180deg,rgba(53,255,176,.12),rgba(53,255,176,.03));box-shadow:inset 0 0 20px rgba(53,255,176,.06)}
+.radar{position:relative;width:42px;height:42px;border-radius:50%;flex:none;border:1px solid var(--line);overflow:hidden;background:radial-gradient(circle,rgba(53,255,176,.08),transparent 72%)}
 .radar::before,.radar::after{content:"";position:absolute;border-radius:50%;border:1px solid var(--grid)}
-.radar::before{inset:9px}.radar::after{inset:20px}
+.radar::before{inset:7px}.radar::after{inset:15px}
 .sweep{position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 0deg,rgba(53,255,176,.6),rgba(53,255,176,0) 38%);animation:spin 3.4s linear infinite}
 .cross{position:absolute;background:var(--grid)}.cross.h{left:0;right:0;top:50%;height:1px}.cross.v{top:0;bottom:0;left:50%;width:1px}
 @keyframes spin{to{transform:rotate(360deg)}}
-.panel{border:1px solid var(--line);border-radius:12px;background:linear-gradient(180deg,rgba(53,255,176,.035),transparent);box-shadow:inset 0 0 50px rgba(53,255,176,.04);padding:2px 18px;margin:20px 0}
+.sidefoot{margin-top:auto;padding:6px 4px}
+.main{flex:1;min-width:0;max-width:1000px;padding:28px 30px 70px}
+.section{display:none}.section.on{display:block}
+.secttitle{font-size:18px;letter-spacing:.14em;color:var(--ph);text-transform:uppercase;text-shadow:0 0 14px rgba(53,255,176,.4);margin:0}
+.stats2{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:18px 0}
+.stats3{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:18px 0}
+.tile{border:1px solid var(--line);border-radius:12px;padding:16px 18px;background:linear-gradient(180deg,rgba(53,255,176,.04),transparent)}
+.tile.hot{border-color:rgba(53,255,176,.5);box-shadow:0 0 22px rgba(53,255,176,.12),inset 0 0 30px rgba(53,255,176,.05)}
+.panel{border:1px solid var(--line);border-radius:12px;background:linear-gradient(180deg,rgba(53,255,176,.035),transparent);box-shadow:inset 0 0 50px rgba(53,255,176,.04);padding:2px 18px;margin:18px 0}
 .row{display:flex;justify-content:space-between;align-items:center;padding:11px 0;border-bottom:1px solid var(--grid)}
 .row:last-child{border-bottom:none}
 .k{color:var(--dim);letter-spacing:.07em;font-size:13px}
 .v{color:#eafff6;font-weight:600;font-variant-numeric:tabular-nums}
-.pill{border:1px solid;border-radius:999px;padding:3px 12px;font-size:12px;letter-spacing:.12em;text-transform:uppercase}
+.pill{border:1px solid;border-radius:999px;padding:3px 12px;font-size:12px;letter-spacing:.12em;text-transform:uppercase;white-space:nowrap}
 .ok{color:var(--ph);border-color:var(--ph);box-shadow:0 0 12px rgba(53,255,176,.3)}
 .wait{color:var(--warn);border-color:var(--warn)}
-h2{color:var(--ph2);font-size:12px;letter-spacing:.2em;text-transform:uppercase;margin:26px 0 8px;opacity:.85}
+h2{color:var(--ph2);font-size:12px;letter-spacing:.2em;text-transform:uppercase;margin:0 0 8px;opacity:.85}
 .tbl{width:100%;overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:13px;min-width:660px}
 th{text-align:right;color:var(--dim);font-weight:500;letter-spacing:.05em;padding:8px;border-bottom:1px solid var(--line);font-size:11px;text-transform:uppercase}
@@ -89,7 +101,9 @@ tr.off{opacity:.45}
 .hero{display:flex;flex-direction:column;gap:12px}
 .herotop{display:flex;justify-content:space-between;align-items:flex-end}
 .big{font-size:30px;color:#eafff6;font-weight:700;letter-spacing:.02em;text-shadow:0 0 18px rgba(53,255,176,.35)}
+.big2{font-size:40px;color:var(--ph);text-shadow:0 0 24px rgba(53,255,176,.55)}
 .biglbl{color:var(--dim);font-size:11px;letter-spacing:.14em;text-transform:uppercase;margin-top:3px}
+.tilesub{color:var(--ph2);font-size:11px;letter-spacing:.06em;margin-top:7px}
 .g24lbl{color:var(--ph2);font-size:11px;letter-spacing:.24em}
 .graph{width:100%;height:120px;display:block;filter:drop-shadow(0 0 6px rgba(53,255,176,.22))}
 .gbase{stroke:var(--grid);stroke-width:1}
@@ -104,7 +118,7 @@ tr.off{opacity:.45}
 .calc select{flex:0 0 auto;width:auto}
 .verdict{margin:16px 0 4px;padding:13px 15px;border:1px solid var(--line);border-radius:10px;background:linear-gradient(180deg,rgba(53,255,176,.07),transparent);font-size:15px;line-height:1.55;color:#eafff6}
 .verdict b{color:var(--ph);font-variant-numeric:tabular-nums}
-.globe{position:relative;width:100%;height:360px;margin:14px 0 6px}
+.globe{position:relative;width:100%;height:380px;margin:14px 0 6px}
 .globe canvas{display:block;outline:none}
 .gloading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--dim);font-size:12px;letter-spacing:.14em;text-transform:uppercase;pointer-events:none}
 .legend{display:flex;gap:18px;flex-wrap:wrap;font-size:11px;color:var(--dim);letter-spacing:.08em;padding:2px 2px 10px}
@@ -124,43 +138,78 @@ tr.off{opacity:.45}
 .clink.norm .cline{background:#2aa17e}.clink.norm .clbl{color:var(--dim)}
 .clink.slow .cline{background:var(--warn)}.clink.slow .clbl{color:var(--warn)}
 .clink.vslow .cline{background:#ff6b6b}.clink.vslow .clbl{color:#ff6b6b}
-</style></head><body><div class=wrap>
-<div class=top><div class=radar><div class=cross h></div><div class=cross v></div><div class=sweep></div></div>
-<div><h1>HashMax Solo</h1><div class=sub id=sub>solo bitcoin cash &middot; live</div></div></div>
+@media(max-width:760px){.app{flex-direction:column}.side{width:auto;height:auto;position:static;border-right:none;border-bottom:1px solid var(--line);flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px;padding:12px 14px}.brand{margin:0 10px 0 0}.nav{flex-direction:row;flex-wrap:wrap}.navitem{padding:7px 11px}.sidefoot{margin:0 0 0 auto;padding:0}.main{padding:20px 16px 60px}.stats2,.stats3{grid-template-columns:1fr}}
+</style></head><body>
+<div class=app>
+<aside class=side>
+<div class=brand><div class=radar><div class=cross h></div><div class=cross v></div><div class=sweep></div></div>
+<div><div class=bname>HashMax Solo</div><div class=bsub>solo bitcoin cash</div></div></div>
+<nav class=nav>
+<button class=navitem data-sec=overview>Overview</button>
+<button class=navitem data-sec=miners>Miners</button>
+<button class=navitem data-sec=node>Node</button>
+<button class=navitem data-sec=rent>Rent to mine</button>
+<button class=navitem data-sec=network>Network</button>
+</nav>
+<div class=sidefoot><span id=status class="pill wait">booting</span></div>
+</aside>
+<main class=main>
+<section class="section on" id=sec-overview>
+<div class=secttitle>Overview</div>
+<div class=stats2>
+<div class=tile><div class=big><span class=j-poolhr>&mdash;</span></div><div class=biglbl>Pool hashrate &middot; 10m</div></div>
+<div class="tile hot"><div class="big big2"><span class=j-best>&mdash;</span></div><div class=biglbl>Best share difficulty</div><div class=tilesub id=bestsub>&mdash;</div></div>
+</div>
 <div class="panel hero">
-<div class=herotop><div><div class=big id=poolhr>&mdash;</div><div class=biglbl>Pool hashrate &middot; 10m avg</div></div><div class=g24lbl>24H</div></div>
+<div class=herotop><div class=biglbl>Pool hashrate trend</div><div class=g24lbl>24H</div></div>
 <svg class=graph id=graph viewBox="0 0 640 120" preserveAspectRatio=none>
 <defs><linearGradient id=gfill x1=0 y1=0 x2=0 y2=1><stop offset=0 stop-color="#35ffb0" stop-opacity=.35></stop><stop offset=1 stop-color="#35ffb0" stop-opacity=0></stop></linearGradient></defs>
 <line class=gbase x1=0 y1=119 x2=640 y2=119></line>
 <path id=garea fill="url(#gfill)"></path><path id=gline fill=none stroke="#35ffb0" stroke-width=1.6 stroke-linejoin=round></path>
 </svg></div>
 <div class=panel>
-<div class=row><span class=k>Status</span><span id=status class="pill wait">booting</span></div>
-<div class=row><span class=k>Node</span><span class=v id=node>&mdash;</span></div>
+<div class=row><span class=k>Node</span><span class="v j-node">&mdash;</span></div>
 <div class=row><span class=k>Current job height</span><span class=v id=job>&mdash;</span></div>
+<div class=row><span class=k>Miners online</span><span class="v j-miners">&mdash;</span></div>
 <div class=row><span class=k>Network difficulty</span><span class=v id=netdiff>&mdash;</span></div>
 <div class=row><span class=k>Network hashrate</span><span class=v id=nethr>&mdash;</span></div>
-<div class=row><span class=k>Miners online</span><span class=v id=miners>&mdash;</span></div>
-<div class=row><span class=k>Best share difficulty</span><span class=v id=best>&mdash;</span></div>
 <div class=row><span class=k>Blocks found</span><span class=v id=blocks>&mdash;</span></div>
 <div class=row><span class=k>Fee</span><span class=v id=fee>&mdash;</span></div>
 </div>
-<h2>Node peers</h2>
+</section>
+<section class=section id=sec-miners>
+<div class=secttitle>Miners</div>
+<div class=stats3>
+<div class=tile><div class=big><span class=j-miners>&mdash;</span></div><div class=biglbl>Miners online</div></div>
+<div class=tile><div class=big><span class=j-poolhr>&mdash;</span></div><div class=biglbl>Pool hashrate</div></div>
+<div class="tile hot"><div class="big big2"><span class=j-best>&mdash;</span></div><div class=biglbl>Best share difficulty</div></div>
+</div>
+<div class=panel style="padding:6px 16px 14px">
+<div class=tbl><table><thead><tr><th data-sort=label>Worker</th><th data-sort=addr>Address</th><th data-sort=h5>5m</th><th data-sort=h10>10m</th><th data-sort=h1h>1h</th><th data-sort=h24>24h</th><th data-sort=accepted>Acc</th><th data-sort=rejected>Rej</th><th data-sort=bestDiff>Best</th></tr></thead>
+<tbody id=rows><tr><td class=empty colspan=9>scanning for miners&hellip;</td></tr></tbody></table></div>
+</div>
+<p class=hint id=hint>&mdash;</p>
+</section>
+<section class=section id=sec-node>
+<div class=secttitle>Node</div>
 <div class=panel>
 <div class=herotop><div><div class=big id=peern>&mdash;</div><div class=biglbl>Live connections</div></div>
 <div style="text-align:right"><div class=big id=peerio style="color:var(--ph2)">&mdash;</div><div class=biglbl>Out / in</div></div></div>
 <div class=globe id=globe><div class=gloading id=gloading>mapping the network&hellip;</div></div>
 <div class=legend><span><i style="background:var(--ph2);box-shadow:0 0 8px var(--ph2)"></i>this node</span><span><i style="background:var(--ph)"></i>outbound peer</span><span><i style="background:var(--warn)"></i>inbound peer</span></div>
-<div class=row style="border-top:1px solid var(--grid)"><span class=k>Node version</span><span class=v id=peerver>&mdash;</span></div>
+<div class=row style="border-top:1px solid var(--grid)"><span class=k>Node</span><span class="v j-node">&mdash;</span></div>
+<div class=row><span class=k>Node version</span><span class=v id=peerver>&mdash;</span></div>
 <div class=row><span class=k>Peers mapped</span><span class=v id=peerloc>&mdash;</span></div>
 </div>
-<h2>Block chain</h2>
+<h2 style="margin-top:22px">Block chain</h2>
 <div class=panel>
 <div class=row style="border-bottom:1px solid var(--grid)"><span class=k>Latest blocks &middot; time between</span><span class=v id=chainavg style="color:var(--dim);font-weight:400">&mdash;</span></div>
 <div id=chain><div class=empty style="padding:14px">waiting for blocks&hellip;</div></div>
 <p class=hint style="margin:2px 2px 12px">Each gap is how long that block took to find. Target is ~10 min &mdash; <b style="color:var(--ph)">green</b> faster, <span style="color:var(--warn)">amber</span>/<span style="color:#ff6b6b">red</span> slower.</p>
 </div>
-<h2>Rent to hit a block</h2>
+</section>
+<section class=section id=sec-rent>
+<div class=secttitle>Rent to mine</div>
 <div class=panel>
 <div class=row><span class=k>Right now</span><span id=rentverdict class="pill wait">&mdash;</span></div>
 <p class=hint style="margin:4px 0 14px">Pick how sure you want to be and how long you will run it. We size the rental to the live BCH difficulty and send you straight to MiningRigRentals to rent it.</p>
@@ -178,7 +227,9 @@ tr.off{opacity:.45}
 <a class=btn id=rentbtn href="https://www.miningrigrentals.com/rigs/sha256ab?ref=2755749" target=_blank rel=noopener>Rent SHA&#8209;256 ASICBoost hashrate on MRR &rarr;</a>
 <p class=hint id=oNote style="margin-top:12px">&mdash;</p>
 </div>
-<h2>Network</h2>
+</section>
+<section class=section id=sec-network>
+<div class=secttitle>Network</div>
 <div class="panel hero">
 <div class=herotop><div><div class=big id=mdiff>&mdash;</div><div class=biglbl>Difficulty</div></div>
 <div style="text-align:right"><div class=big id=mhr style="color:var(--ph2)">&mdash;</div><div class=biglbl>Network hashrate</div></div></div>
@@ -190,13 +241,11 @@ tr.off{opacity:.45}
 <div class=row style="border-top:1px solid var(--grid)"><span class=k>Difficulty &amp; hashrate trend</span><span class=v style="color:var(--dim);font-weight:400" id=mwin>last 100 blocks</span></div>
 <div class=row><span class=k>Avg block time</span><span class=v id=mblk>&mdash;</span></div>
 </div>
-<h2>Recent blocks</h2>
+<h2 style="margin-top:22px">Recent blocks</h2>
 <div class=tbl><table><thead><tr><th>Height</th><th>Pool</th><th>Txs</th><th>Reward</th><th>Age</th></tr></thead>
 <tbody id=blkrows><tr><td class=empty colspan=5>loading network blocks&hellip;</td></tr></tbody></table></div>
-<h2>Workers</h2>
-<div class=tbl><table><thead><tr><th data-sort=label>Worker</th><th data-sort=addr>Address</th><th data-sort=h5>5m</th><th data-sort=h10>10m</th><th data-sort=h1h>1h</th><th data-sort=h24>24h</th><th data-sort=accepted>Acc</th><th data-sort=rejected>Rej</th><th data-sort=bestDiff>Best</th></tr></thead>
-<tbody id=rows><tr><td class=empty colspan=9>scanning for miners&hellip;</td></tr></tbody></table></div>
-<p class=hint id=hint>&mdash;</p>
+</section>
+</main>
 </div>
 <script defer src="https://cdn.jsdelivr.net/npm/globe.gl@2.46.2/dist/globe.gl.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/topojson-client@3.1.0/dist/topojson-client.min.js"></script>
@@ -207,6 +256,7 @@ function fd(d){if(!d||!isFinite(d))return '—';var u=['','k','M','G','T','P','E
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
 function sa(a){var b=String(a).replace(/^bitcoincash:/,'');return b.length>20?b.slice(0,10)+'…'+b.slice(-6):b}
 function t(id,v){var e=document.getElementById(id);if(e)e.textContent=v}
+function ta(cls,v){var e=document.querySelectorAll(cls);for(var i=0;i<e.length;i++)e[i].textContent=v}
 function g(id){return document.getElementById(id)}
 function fdur(s){if(!isFinite(s)||s<=0)return '—';if(s<90)return s.toFixed(0)+' sec';var m=s/60;if(m<90)return m.toFixed(1)+' min';var h=m/60;if(h<48)return h.toFixed(1)+' hours';var dd=h/24;if(dd<60)return dd.toFixed(1)+' days';return (dd/365).toFixed(1)+' years'}
 var GLOBE=null,GLOBE_READY=false;
@@ -223,7 +273,7 @@ var mat=GLOBE.globeMaterial();if(mat){if(mat.color)mat.color.set('#07140f');if(m
 var c=GLOBE.controls();c.autoRotate=true;c.autoRotateSpeed=.75;c.enableZoom=false;
 GLOBE.pointOfView({lat:22,lng:-20,altitude:2.5});
 GLOBE_READY=true;
-if(typeof topojson!=='undefined'){fetch('https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/land-110m.json',{cache:'force-cache'}).then(function(r){return r.json()}).then(function(l){var f=topojson.feature(l,l.objects.land);GLOBE.hexPolygonsData(f.features).hexPolygonResolution(3).hexPolygonMargin(.45).hexPolygonUseDots(true).hexPolygonColor(function(){return 'rgba(53,255,176,.33)'}).hexPolygonAltitude(.004)}).catch(function(){})}
+if(typeof topojson!=='undefined'){fetch('https://cdn.jsdelivr.net/npm/world-atlas@2.0.2/countries-110m.json',{cache:'force-cache'}).then(function(r){return r.json()}).then(function(l){var f=topojson.feature(l,l.objects.countries);GLOBE.hexPolygonsData(f.features).hexPolygonResolution(3).hexPolygonMargin(.3).hexPolygonUseDots(true).hexPolygonColor(function(){return 'rgba(53,255,176,.75)'}).hexPolygonAltitude(.01)}).catch(function(){})}
 window.addEventListener('resize',function(){if(GLOBE){var e=document.getElementById('globe');if(e&&e.clientWidth)GLOBE.width(e.clientWidth).height(e.clientHeight)}});
 }catch(e){GLOBE=null}
 }
@@ -251,6 +301,8 @@ if(i>0){var iv=b.time-a[i-1].time;if(iv<0)iv=0;h+='<div class="clink '+ivClass(i
 h+='<div class="blk'+(i===a.length-1?' tip':'')+'"><div class=bh>#'+b.height+'</div><div class=bt>'+(b.ntx||0)+' tx</div><div class=ba>'+age(b.time)+'</div></div>'}
 el.innerHTML=h;el.scrollLeft=el.scrollWidth;
 if(a.length>1)t('chainavg','avg '+fgap((a[a.length-1].time-a[0].time)/(a.length-1))+' / block')}
+function showSec(name){var s=document.querySelectorAll('.section');for(var i=0;i<s.length;i++)s[i].classList.toggle('on',s[i].id==='sec-'+name);var n=document.querySelectorAll('.navitem');for(var j=0;j<n.length;j++)n[j].classList.toggle('active',n[j].getAttribute('data-sec')===name);if(name==='node'){initGlobe();if(LAST&&LAST.peers)updateGlobe(LAST.peers);setTimeout(function(){if(GLOBE){var e=document.getElementById('globe');if(e&&e.clientWidth)GLOBE.width(e.clientWidth).height(e.clientHeight)}},60)}try{history.replaceState(null,'','#'+name)}catch(e){}}
+function setupNav(){var n=document.querySelectorAll('.navitem');for(var i=0;i<n.length;i++){(function(b){b.addEventListener('click',function(){showSec(b.getAttribute('data-sec'))})})(n[i])}var hsh=(location.hash||'').replace('#','');var ok=['overview','miners','node','rent','network'];showSec(ok.indexOf(hsh)>=0?hsh:'overview')}
 var CDIRTY={diff:false};
 var BCHUSD=0,RENTPRICE=0,AVAILPH=null;
 function calc(){
@@ -280,10 +332,11 @@ function drawGraph(s){drawPath('garea','gline',s,false)}
 function age(ts){var s=Date.now()/1000-ts;if(s<0)s=0;if(s<90)return Math.round(s)+'s ago';var m=s/60;if(m<90)return Math.round(m)+'m ago';var h=m/60;if(h<36)return Math.round(h)+'h ago';return Math.round(h/24)+'d ago'}
 function render(d){
 var st=document.getElementById('status');st.textContent=d.status;st.className='pill '+(d.status==='mining-ready'?'ok':'wait');
-t('node',d.chain+' · height '+d.height+(d.synced?'':' (syncing…)'));
+ta('.j-node',d.chain+' · height '+d.height+(d.synced?'':' (syncing…)'));
 t('job',d.jobHeight==null?'—':d.jobHeight);
-t('miners',d.miners);t('best',fd(d.bestDiff));t('blocks',d.blocks);t('fee',d.feePct+'%');
-t('poolhr',fh(d.poolHashrate));t('netdiff',fd(d.difficulty));t('nethr',fh(d.netHashrate));drawGraph(d.series);
+ta('.j-miners',d.miners);ta('.j-best',fd(d.bestDiff));t('blocks',d.blocks);t('fee',d.feePct+'%');
+var bs='no shares yet';if(d.bestDiff>0&&d.difficulty>0){var bp=d.bestDiff/d.difficulty*100;bs=(bp<0.01?bp.toFixed(4):bp.toFixed(2))+'% of a block'}t('bestsub',bs);
+ta('.j-poolhr',fh(d.poolHashrate));t('netdiff',fd(d.difficulty));t('nethr',fh(d.netHashrate));drawGraph(d.series);
 document.getElementById('hint').innerHTML='Point miners at <b>stratum+tcp://'+esc(location.hostname)+':'+d.stratumPort+'</b> — set the worker username to a BCH address to be paid there (minus the '+d.feePct+'% fee); anything else pays the node default address.';
 var pi=d.peers;
 if(pi&&pi.ok){t('peern',pi.total);t('peerio',pi.outbound+' / '+pi.inbound);t('peerver',pi.subversion?esc(String(pi.subversion).split('/').join('')):'—');t('peerloc',pi.located+' of '+pi.total+' mapped');
@@ -323,7 +376,7 @@ th.addEventListener('click',function(){if(SKEY===k)SDIR=-SDIR;else{SKEY=k;SDIR=i
 for(var j=0;j<ths.length;j++){ths[j].classList.remove('sorted');var a=ths[j].querySelector('.ar');if(a)a.remove()}
 th.classList.add('sorted');var sp=document.createElement('span');sp.className='ar';sp.textContent=SDIR<0?'▼':'▲';th.appendChild(sp);renderRows()})})(ths[i])}}
 function tick(){fetch('stats.json',{cache:'no-store'}).then(function(r){return r.json()}).then(render).catch(function(){})}
-setupSort();setupCalc();tick();setInterval(tick,3000)})();
+setupSort();setupCalc();setupNav();tick();setInterval(tick,3000)})();
 </script></body></html>`
 
 async function main() {
