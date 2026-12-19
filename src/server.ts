@@ -286,7 +286,7 @@ t('miners',d.miners);t('best',fd(d.bestDiff));t('blocks',d.blocks);t('fee',d.fee
 t('poolhr',fh(d.poolHashrate));t('netdiff',fd(d.difficulty));t('nethr',fh(d.netHashrate));drawGraph(d.series);
 document.getElementById('hint').innerHTML='Point miners at <b>stratum+tcp://'+esc(location.hostname)+':'+d.stratumPort+'</b> — set the worker username to a BCH address to be paid there (minus the '+d.feePct+'% fee); anything else pays the node default address.';
 var pi=d.peers;
-if(pi&&pi.ok){t('peern',pi.total);t('peerio',pi.outbound+' / '+pi.inbound);t('peerver',pi.subversion?esc(String(pi.subversion).replace(/\//g,'')):'—');t('peerloc',pi.located+' of '+pi.total+' mapped');
+if(pi&&pi.ok){t('peern',pi.total);t('peerio',pi.outbound+' / '+pi.inbound);t('peerver',pi.subversion?esc(String(pi.subversion).split('/').join('')):'—');t('peerloc',pi.located+' of '+pi.total+' mapped');
 var gl=document.getElementById('gloading');if(gl)gl.style.display=(pi.located>0?'none':'flex');
 updateGlobe(pi);}
 if(d.chainBlocks)renderChain(d.chainBlocks);
