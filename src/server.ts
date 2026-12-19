@@ -276,6 +276,8 @@ tr.off{opacity:.45}
 <div class=panel>
 <div class=row><span class=k>Rent window</span><span id=rentwin class="pill wait" style="font-size:14px;padding:5px 16px">&mdash;</span></div>
 <p class=hint id=rentwinmsg style="margin:4px 2px 12px">&mdash;</p>
+<button class=btn id=alertbtn type=button>&#128276;&nbsp; Alert me when the window opens</button>
+<p class=hint id=alertmsg style="margin-top:8px"></p>
 </div>
 <div class=panel>
 <div class=herotop><div><div class=big id=mblk style="color:var(--warn)">&mdash;</div><div class=biglbl>Block time &middot; recent</div></div><div style="text-align:right"><div class=biglbl>target 10:00</div><div class=v id=mwin style="color:var(--dim);font-weight:400">last 100 blocks</div></div></div>
@@ -365,6 +367,7 @@ function showSec(name){var s=document.querySelectorAll('.section');for(var i=0;i
 function setupNav(){var n=document.querySelectorAll('.navitem');for(var i=0;i<n.length;i++){(function(b){b.addEventListener('click',function(){showSec(b.getAttribute('data-sec'))})})(n[i])}var hsh=(location.hash||'').replace('#','');var ok=['overview','miners','node','rent','network'];showSec(ok.indexOf(hsh)>=0?hsh:'overview')}
 function mrrStatus(){fetch('mrr/status',{cache:'no-store'}).then(function(r){return r.json()}).then(function(s){var st=g('mrrstat');if(!st)return;
 if(s.connected){st.textContent=s.authError?'auth error':'connected';st.className='pill '+(s.authError?'wait':'ok');g('mrrconn').style.display='none';g('mrracct').style.display='';g('onerent').style.display='';
+if(REC_PENDING&&g('planbtn')){REC_PENDING=false;setTimeout(getPlan,400)}
 t('mrruser',s.username||(s.authError?s.authError:'—'));
 var bal='—';if(s.balance){var bb=s.balance.BTC||s.balance.btc;if(bb!=null){var cv=(bb&&typeof bb==='object')?(bb.confirmed!=null?bb.confirmed:bb.balance):bb;if(cv!=null)bal=cv+' BTC'}}t('mrrbal',bal);
 t('mrrep',s.stratum||'not set — add it to rent');
@@ -376,7 +379,14 @@ fetch('mrr/connect',{method:'POST',headers:{'content-type':'application/json'},b
 if(res.connected){g('mrrkey').value='';g('mrrsecret').value='';g('mrrconnmsg').textContent='';mrrStatus()}else g('mrrconnmsg').textContent='Could not connect: '+(res.error||'unknown');
 }).catch(function(){btn.disabled=false;g('mrrconnmsg').textContent='Connection failed.'})}
 function mrrDisconnect(){fetch('mrr/disconnect',{method:'POST'}).then(function(){mrrStatus()}).catch(function(){})}
-var PLAN=null;
+var PLAN=null,REC_PENDING=false;
+function applyEmailParams(){try{var q=new URLSearchParams(location.search);if(q.get('go')!=='rent')return;
+var pp=q.get('p'),dur=q.get('dur');
+if(pp&&g('cProb')){var o=g('cProb').options;for(var i=0;i<o.length;i++){if(o[i].value===pp){g('cProb').value=pp;break}}}
+if(dur&&g('cDur')&&g('cDurU')){var ds=parseFloat(dur);if(ds>0){if(ds>=86400&&ds%86400===0){g('cDurU').value='86400';g('cDur').value=String(ds/86400)}else if(ds>=3600){g('cDurU').value='3600';g('cDur').value=String(ds/3600)}else{g('cDurU').value='60';g('cDur').value=String(Math.round(ds/60))}}}
+CDIRTY.diff=false;showSec('rent');if(typeof calc==='function')calc();
+if(q.get('rec')==='1')REC_PENDING=true;
+}catch(e){}}
 function getPlan(){var p=parseFloat(g('cProb').value)||0.9,t2=(parseFloat(g('cDur').value)||0)*parseFloat(g('cDurU').value),D=parseFloat(g('cDiff').value)||0;
 g('planout').style.display='';g('rentresult').style.display='none';
 if(t2<=0||D<=0){g('planmsg').textContent='Set a target chance and duration above first.';PLAN=null;return}
@@ -429,10 +439,17 @@ var n=s.length,step=(W-p*2)/(n-1),pts=[];for(i=0;i<n;i++)pts.push([p+i*step,H-p-
 var d='M'+pts.map(function(q){return q[0].toFixed(1)+' '+q[1].toFixed(1)}).join(' L');line.setAttribute('d',d);area.setAttribute('d',d+' L'+(W-p).toFixed(1)+' '+(H-p)+' L'+p+' '+(H-p)+' Z');
 var ry=H-p-((600-min)/rng)*(H-p*2);if(ref){ref.setAttribute('y1',ry.toFixed(1));ref.setAttribute('y2',ry.toFixed(1))}
 var rec=s.slice(-6),ra=rec.reduce(function(a,b){return a+b},0)/rec.length;line.setAttribute('stroke',ra<600?'#35ffb0':'#ff6b6b')}
+var WINSTATE={open:null,lastNotify:0,on:false};
+function fireAlert(sec){try{if('Notification'in window&&Notification.permission==='granted'){var n=new Notification('BCH rent window open',{body:'Blocks are under 10 min ('+fdur(sec)+'). Rent a burst of hashrate now and point it at your node.',tag:'hm-rentwin'});n.onclick=function(){try{window.focus()}catch(e){}showSec('rent');try{n.close()}catch(e){}}}}catch(e){}}
+function updateAlertBtn(){var b=g('alertbtn');if(!b)return;b.textContent=(WINSTATE.on?'Alerts on — notify me when a window opens':'Alert me when the window opens');b.style.borderColor=WINSTATE.on?'var(--ph)':'';var am=g('alertmsg');if(am){if(WINSTATE.on&&'Notification'in window&&Notification.permission==='denied')am.textContent='Notifications are blocked for this page in your browser — allow them to get alerts.';else if(WINSTATE.on)am.textContent='Keep this dashboard open (a pinned or background tab is fine) and you will get a desktop alert the moment blocks drop under 10 min.';else am.textContent=''}}
+function toggleAlert(){WINSTATE.on=!WINSTATE.on;try{localStorage.setItem('hmAlert',WINSTATE.on?'1':'0')}catch(e){}
+if(WINSTATE.on&&'Notification'in window&&Notification.permission==='default'){Notification.requestPermission().then(function(){updateAlertBtn()})}updateAlertBtn()}
+function setupAlert(){try{WINSTATE.on=localStorage.getItem('hmAlert')==='1'}catch(e){}var b=g('alertbtn');if(b)b.addEventListener('click',toggleAlert);updateAlertBtn()}
 function setRentWindow(sec){var win=sec>0&&sec<600,rw=g('rentwin');
 if(rw){rw.textContent=win?'RENT WINDOW':'HOLD';rw.className='pill '+(win?'ok':'wait')}
 t('rentwinmsg',win?'Blocks are landing in under 10 min — difficulty is favorable right now. Good window to rent hashrate and point it at this node.':'Blocks are taking over 10 min — difficulty is high for the hashrate online. Hold off until block times drop back under 10 min.');
-var rv=g('rentverdict');if(rv){rv.textContent=win?'RENT NOW':'HOLD';rv.className='pill '+(win?'ok':'wait')}}
+var rv=g('rentverdict');if(rv){rv.textContent=win?'RENT NOW':'HOLD';rv.className='pill '+(win?'ok':'wait')}
+if(WINSTATE.on&&WINSTATE.open===false&&win){var wt=Date.now();if(wt-WINSTATE.lastNotify>1200000){fireAlert(sec);WINSTATE.lastNotify=wt}}WINSTATE.open=win;}
 function age(ts){var s=Date.now()/1000-ts;if(s<0)s=0;if(s<90)return Math.round(s)+'s ago';var m=s/60;if(m<90)return Math.round(m)+'m ago';var h=m/60;if(h<36)return Math.round(h)+'h ago';return Math.round(h/24)+'d ago'}
 function render(d){
 var st=document.getElementById('status');st.textContent=d.status;st.className='pill '+(d.status==='mining-ready'?'ok':'wait');
@@ -483,7 +500,7 @@ th.addEventListener('click',function(){if(SKEY===k)SDIR=-SDIR;else{SKEY=k;SDIR=i
 for(var j=0;j<ths.length;j++){ths[j].classList.remove('sorted');var a=ths[j].querySelector('.ar');if(a)a.remove()}
 th.classList.add('sorted');var sp=document.createElement('span');sp.className='ar';sp.textContent=SDIR<0?'▼':'▲';th.appendChild(sp);renderRows()})})(ths[i])}}
 function tick(){fetch('stats.json',{cache:'no-store'}).then(function(r){return r.json()}).then(render).catch(function(){})}
-setupSort();setupCalc();setupNav();setupMrr();tick();setInterval(tick,3000)})();
+setupSort();setupCalc();setupNav();setupMrr();setupAlert();applyEmailParams();tick();setInterval(tick,3000)})();
 </script></body></html>`
 
 async function main() {
