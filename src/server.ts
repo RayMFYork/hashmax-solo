@@ -260,7 +260,7 @@ tr.off{opacity:.45}
 <div class=row><span class=k>A block pays</span><span class=v id=oPrize>&mdash;</span></div>
 <div class=row><span class=k>Net expected value</span><span class=v id=oEv>&mdash;</span></div>
 <div class=row><span class=k>Discounted hashrate on MRR now</span><span class=v id=oAvail>&mdash;</span></div>
-<a class=btn id=rentbtn href="https://www.miningrigrentals.com/rigs/sha256ab?ref=2755749" target=_blank rel=noopener>Rent SHA&#8209;256 ASICBoost hashrate on MRR &rarr;</a>
+<button class=btn id=rentbtn type=button>Rent hashrate &rarr;</button>
 <p class=hint id=oNote style="margin-top:12px">&mdash;</p>
 </div>
 <div class=panel id=onerent style="display:none">
@@ -409,7 +409,10 @@ fetch('mrr/rent',{method:'POST',headers:{'content-type':'application/json'},body
 if(res.error){rr.innerHTML='<p class=hint style="color:var(--warn)">Rent failed: '+esc(res.error)+'</p>';return}
 rr.innerHTML='<p class=hint style="color:var(--ph)">Placed '+res.placed+' rental'+(res.placed===1?'':'s')+'. The rented hashrate will connect to this node; any block it finds pays you minus the 0.5% fee.</p>';mrrStatus();
 }).catch(function(){b.disabled=false;b.textContent='Confirm & rent — spends your BTC';var rr=g('rentresult');rr.style.display='';rr.innerHTML='<p class=hint style="color:var(--warn)">Rent request failed.</p>'})}
-function setupMrr(){var a=g('mrrconnect');if(a)a.addEventListener('click',mrrConnect);var b=g('mrrdisc');if(b)b.addEventListener('click',mrrDisconnect);var c=g('planbtn');if(c)c.addEventListener('click',getPlan);var d=g('confirmbtn');if(d)d.addEventListener('click',doRent);mrrStatus();setInterval(mrrStatus,30000)}
+function rentNow(){var oneRent=g('onerent');var connected=oneRent&&oneRent.style.display!=='none';
+if(connected){if(!SIZED||!(SIZED.ph>0)){t('oNote','Set a target (odds or budget) and a duration first.');return}getPlan();if(oneRent.scrollIntoView)oneRent.scrollIntoView({behavior:'smooth',block:'start'});}
+else{t('oNote','Connect your MiningRigRentals account at the top of this section to rent in one click — your API key stays on this box.');var cn=g('mrrconnect');if(cn&&cn.scrollIntoView)cn.scrollIntoView({behavior:'smooth',block:'center'});}}
+function setupMrr(){var a=g('mrrconnect');if(a)a.addEventListener('click',mrrConnect);var b=g('mrrdisc');if(b)b.addEventListener('click',mrrDisconnect);var c=g('planbtn');if(c)c.addEventListener('click',getPlan);var d=g('confirmbtn');if(d)d.addEventListener('click',doRent);var rb=g('rentbtn');if(rb)rb.addEventListener('click',rentNow);mrrStatus();setInterval(mrrStatus,30000)}
 var CDIRTY={diff:false};
 var BCHUSD=0,RENTPRICE=0,AVAILPH=null,BTCUSD=0,MRRBAL=null,RENTMODE='odds',SIZED=null;
 function updateBalHint(){var e=g('balhint');if(!e)return;if(RENTMODE!=='budget'){e.textContent='';return}
@@ -440,11 +443,11 @@ t('oEv',ev!=null?(ev>=0?'+$'+Math.round(ev).toLocaleString():'−$'+Math.round(-
 t('oAvail',AVAILPH!=null?fh(AVAILPH*1e15):'—');
 if(RENTMODE==='budget'){var bR=parseFloat(g('cBudget').value)||0,uu=(g('cBudgetU').value==='usd')?'$'+bR.toLocaleString():bR+' BTC';g('cVerdict').innerHTML='With <b>'+uu+'</b> over <b>'+fdur(t2)+'</b> you can rent about <b>'+fh(Hneed)+'</b> &mdash; a <b>'+Math.round(p*100)+'%</b> shot at a block.';}
 else g('cVerdict').innerHTML='For a <b>'+Math.round(p*100)+'%</b> shot at a block within <b>'+fdur(t2)+'</b>, rent about <b>'+fh(Hneed)+'</b>.';
-var btn=g('rentbtn');if(btn)btn.textContent='Rent ~'+fh(Hneed)+' on MRR →';
+var btn=g('rentbtn');if(btn)btn.textContent='Rent ~'+fh(Hneed)+' now →';
 SIZED={ph:ph,hours:t2/3600,prob:p};updateBalHint();
 var note='';
-if(AVAILPH!=null){if(ph>AVAILPH)note='That is more than the ~'+fh(AVAILPH*1e15)+' listed under break-even right now — rent what is available for a smaller shot, stretch the window, or wait for more supply or a lower difficulty.';else note='Enough discounted hashrate is available right now to cover this — rent it, then point it at this node to be paid your block minus the 0.5% fee.';}
-else note='Rent through the button so the time is credited, then point the rig at this node to be paid your block minus the 0.5% fee.';
+if(AVAILPH!=null){if(ph>AVAILPH)note='That is more than the ~'+fh(AVAILPH*1e15)+' listed under break-even right now — the button rents what is available for a smaller shot; or stretch the window, or wait for more supply or a lower difficulty.';else note='Enough discounted hashrate is available right now to cover this — the button finds the rigs and points them at this node automatically; you pay any block minus the 0.5% fee.';}
+else note='The button sizes and places the rental here and points the rented hashrate at this node automatically — you pay any block it finds minus the 0.5% fee.';
 t('oNote',note);
 }
 function setupCalc(){['cProb','cDur','cDurU','cDiff','cBudget','cBudgetU'].forEach(function(id){var e=g(id);if(!e)return;e.addEventListener('input',function(){if(id==='cDiff')CDIRTY.diff=true;calc()});e.addEventListener('change',calc)});var mo=g('modeOdds');if(mo)mo.addEventListener('click',function(){setMode('odds')});var mb=g('modeBudget');if(mb)mb.addEventListener('click',function(){setMode('budget')})}
