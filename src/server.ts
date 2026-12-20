@@ -255,7 +255,7 @@ tr.off{opacity:.45}
 <label id=lblBudget style="display:none">Budget<div class=inrow><input id=cBudget type=number min=0 step=any placeholder="0.00"><select id=cBudgetU><option value="btc" selected>BTC</option><option value="usd">USD</option></select></div></label>
 <label>Run it for<div class=inrow><input id=cDur type=number min=0 step=any value=3><select id=cDurU><option value="60">minutes</option><option value="3600" selected>hours</option><option value="86400">days</option></select></div><span class=hint style="font-size:11px">MiningRigRentals minimum is 3 hours.</span></label>
 <label>Network difficulty<div class=inrow><input id=cDiff type=number min=0 step=any></div></label>
-<label>Rig region<div class=inrow><select id=cRegion><option value="">Any region</option></select></div><span class=hint style="font-size:11px">Rent only from rigs near you.</span></label>
+<label style="grid-column:1/-1">Rig region <span style="color:var(--dim);font-weight:400;font-size:11px;text-transform:none;letter-spacing:0">&mdash; tick one or more to rent only near you, or leave all blank for anywhere</span><div id=cRegion style="display:flex;flex-wrap:wrap;gap:7px 16px;margin-top:8px;min-height:18px"><span class=hint style="margin:0">Connect to load regions&hellip;</span></div></label>
 </div>
 <div class=hint id=balhint style="margin:-4px 0 10px"></div>
 <div class=verdict id=cVerdict>&mdash;</div>
@@ -390,7 +390,7 @@ var permBad=MRRPERM&&MRRPERM.rent==='no';
 t('mrrbal',bal!=null?bal:(permBad?'— key needs permissions':'—'));updateBalHint();maybeFillBudget();
 t('mrrep',s.stratum||'not set — add it to rent');
 var wf=g('mrrworker');if(wf&&s.worker&&document.activeElement!==wf)wf.value=s.worker;
-if(g('cRegion')&&g('cRegion').options.length<=1)loadRegions();
+if(g('cRegion')&&g('cRegion').querySelectorAll('input').length===0)loadRegions();
 loadRentals();
 }else{MRRCONN=false;MRRPERM=null;st.textContent='not connected';st.className='pill wait';g('mrrconn').style.display='';g('mrracct').style.display='none';g('onerent').style.display='none';if(g('rentalspanel'))g('rentalspanel').style.display='none'}
 }).catch(function(){})}
@@ -412,7 +412,8 @@ function getPlan(){g('planout').style.display='';g('rentresult').style.display='
 if(!SIZED||!(SIZED.ph>0)||!(SIZED.hours>0)){g('planmsg').textContent='Set a target (odds or budget) and duration above first.';PLAN=null;return}
 var ph=SIZED.ph,hours=SIZED.hours;
 g('planmsg').textContent='Finding rigs…';
-fetch('mrr/quote',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({ph:ph,hours:hours,region:(g('cRegion')||{}).value||''})}).then(function(r){return r.json()}).then(function(q){
+var regs=[];try{[].slice.call(document.querySelectorAll('#cRegion input:checked')).forEach(function(c){regs.push(c.value)})}catch(e){}
+fetch('mrr/quote',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({ph:ph,hours:hours,regions:regs})}).then(function(r){return r.json()}).then(function(q){
 if(q.error){g('planmsg').textContent='Quote failed: '+q.error;PLAN=null;return}
 PLAN={rigIds:q.rigs.map(function(r){return r.id}),hours:q.hours};
 t('plrigs',q.rigs.length+' rig'+(q.rigs.length===1?'':'s'));t('plth',fh(q.gotTh*1e12));t('plhours',fdur(q.hours*3600));t('plcost',Number(q.totalBtc).toFixed(6)+' BTC');
@@ -429,7 +430,7 @@ if(connected){if(!SIZED||!(SIZED.ph>0)){t('oNote','Set a target (odds or budget)
 else{t('oNote','Connect your MiningRigRentals account at the top of this section to rent in one click — your API key stays on this box.');var cn=g('mrrconnect');if(cn&&cn.scrollIntoView)cn.scrollIntoView({behavior:'smooth',block:'center'});}}
 var REGION_LABELS={'us-east':'US \u2014 East','us-central':'US \u2014 Central','us-west':'US \u2014 West','us-tx':'US \u2014 Texas','us-south':'US \u2014 South','us-se':'US \u2014 Southeast','us-ne':'US \u2014 Northeast','us-nw':'US \u2014 Northwest','ca':'Canada','eu':'Europe','eu-de':'Germany','eu-ru':'Russia','eu-fi':'Finland','eu-pl':'Poland','eu-gb':'United Kingdom','eu-fr':'France','eu-nl':'Netherlands','eu-no':'Norway','eu-se':'Sweden','eu-ua':'Ukraine','ap-sg':'Singapore','ap-jp':'Japan','ap-kr':'South Korea','ap-in':'India','ap':'Asia Pacific','sa-br':'Brazil','sa':'South America','oc-au':'Australia','af':'Africa','af-za':'South Africa'};
 function regLabel(c){return REGION_LABELS[c]||String(c).toUpperCase()}
-function loadRegions(){fetch('mrr/regions',{cache:'no-store'}).then(function(r){return r.json()}).then(function(d){var sel=g('cRegion');if(!sel||!d.regions)return;var cur=sel.value,html='<option value="">Any region</option>';d.regions.forEach(function(r){html+='<option value="'+esc(r.code)+'">'+esc(regLabel(r.code))+' ('+r.count+')</option>'});sel.innerHTML=html;if(cur)sel.value=cur}).catch(function(){})}
+function loadRegions(){fetch('mrr/regions',{cache:'no-store'}).then(function(r){return r.json()}).then(function(d){var box=g('cRegion');if(!box||!d.regions)return;var sel={};[].slice.call(box.querySelectorAll('input:checked')).forEach(function(c){sel[c.value]=1});if(!d.regions.length){box.innerHTML='<span class=hint style="margin:0">No rigs available right now.</span>';return}box.innerHTML=d.regions.map(function(r){return '<label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;text-transform:none;letter-spacing:0;color:var(--txt);cursor:pointer;font-weight:400"><input type=checkbox value="'+esc(r.code)+'"'+(sel[r.code]?' checked':'')+' style="accent-color:var(--ph);width:14px;height:14px;margin:0"> '+esc(regLabel(r.code))+' ('+r.count+')</label>'}).join('')}).catch(function(){})}
 function mrrWorkerSave(){var wf=g('mrrworker');if(!wf)return;var w=wf.value.trim(),b=g('mrrworkersave');if(b){b.disabled=true;b.textContent='Saving…'}fetch('mrr/worker',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({worker:w})}).then(function(r){return r.json()}).then(function(){if(b){b.disabled=false;b.textContent='Saved'}setTimeout(function(){if(b)b.textContent='Save'},1500)}).catch(function(){if(b){b.disabled=false;b.textContent='Save'}})}
 function fmtLeft(u){if(!u)return '\u2014';var s=u-Date.now()/1000;if(s<=0)return 'ending';var h=Math.floor(s/3600),m=Math.floor((s%3600)/60);return h>0?h+'h '+m+'m':m+'m'}
 function loadRentals(){fetch('mrr/rentals',{cache:'no-store'}).then(function(r){return r.json()}).then(function(d){var box=g('rentalsrows'),pan=g('rentalspanel');if(!box)return;var list=d.rentals||[];if(!list.length){box.innerHTML='<p class=hint style="margin:0">No active rentals.</p>';t('rentalssum','none active');if(pan)pan.style.display=MRRCONN?'':'none';return}if(pan)pan.style.display='';var tot=0;list.forEach(function(r){tot+=r.avgTh||0});t('rentalssum',list.length+' rental'+(list.length===1?'':'s')+' \u00b7 '+fh(tot*1e12)+' now');box.innerHTML=list.map(function(r){var pct=Math.round(r.percent||0),live=pct>=50,col=live?'var(--ph)':(pct>=15?'var(--warn)':'#ff6b6b');return '<div style="padding:8px 0;border-top:1px solid var(--line)"><div class=row style="border:0;padding:0"><span class=k><span class="dot '+(live?'live':'dead')+'"></span>'+esc(r.name)+'</span><span class=v style="color:'+col+'">'+pct+'% of hired</span></div><div class=row style="border:0;padding:2px 0 0"><span class=k style="font-size:11px;color:var(--dim)">'+fh((r.avgTh||0)*1e12)+' now \u00b7 '+esc(r.status||'active')+'</span><span class=v style="font-size:11px;color:var(--dim)">ends in '+fmtLeft(r.endUnix)+'</span></div></div>'}).join('')}).catch(function(){})}
@@ -617,31 +618,41 @@ async function main() {
   }
   const reportSecret = env('HM_REPORT_SECRET') || readStateSecret()
   const instanceId = env('HM_INSTANCE_ID', 'hashmax-solo-1')!
+  // Reporting status, surfaced in /stats.json so the leaderboard link can be diagnosed without
+  // digging through container logs: whether reporting is on, where the secret came from, and the
+  // HTTP status of the last POST to HM (200 = accepted, 401 = secret mismatch, etc.).
+  const reportStatus: any = {
+    on: !!reportSecret,
+    source: env('HM_REPORT_SECRET') ? 'env' : (readStateSecret() ? 'file' : 'none'),
+  }
   if (reportSecret) {
     const auth = { Authorization: `Bearer ${reportSecret}` }
     // boot-seed: restore best-diff / accepted / rejected so a restart never loses them
     try {
       const r = await fetch(`${reportUrl}?instance=${encodeURIComponent(instanceId)}`, { headers: auth, signal: AbortSignal.timeout(8000) })
+      reportStatus.seedStatus = r.status
       if (r.ok) {
         const j = await r.json() as { workers?: Array<{ worker: string; address?: string; best_diff?: number; accepted?: number; rejected?: number }> }
         for (const w of j.workers ?? []) server.seedWorker(w.worker, { bestDiff: w.best_diff, accepted: w.accepted, rejected: w.rejected, addr: w.address })
         console.log(`seeded ${j.workers?.length ?? 0} worker(s) from HM`)
       }
-    } catch (e) { console.log('boot-seed skipped:', (e as Error).message) }
+    } catch (e) { reportStatus.seedError = (e as Error).message; console.log('boot-seed skipped:', (e as Error).message) }
     const report = async () => {
       try {
         const workers = server.minerStats().map(s => ({
           worker: s.worker, address: s.addr, best_diff: s.bestDiff,
           accepted: s.accepted, rejected: s.rejected, hashrate: s.hashrate['1h'] ?? 0,
         }))
-        await fetch(reportUrl, {
+        const r = await fetch(reportUrl, {
           method: 'POST', headers: { ...auth, 'content-type': 'application/json' },
           body: JSON.stringify({ instance_id: instanceId, blocks_found: server.blocksFound, workers }),
           signal: AbortSignal.timeout(8000),
         })
-      } catch {}
+        reportStatus.lastStatus = r.status; reportStatus.lastAt = Date.now(); reportStatus.workers = workers.length; delete reportStatus.lastError
+        if (!r.ok) { try { reportStatus.lastBody = (await r.text()).slice(0, 140) } catch {} } else delete reportStatus.lastBody
+      } catch (e) { reportStatus.lastError = (e as Error).message; reportStatus.lastAt = Date.now() }
     }
-    setInterval(report, 60_000)
+    report(); setInterval(report, 60_000)
   }
 
   // Network mining stats (difficulty trend, hashrate trend, recent blocks) — pulled from HM's
@@ -770,6 +781,7 @@ async function main() {
         mining,
         peers: peerInfo,
         chainBlocks,
+        reporting: reportStatus,
       }
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
       res.end(JSON.stringify(data))
@@ -835,15 +847,15 @@ async function main() {
       const c = loadCreds(); if (!c) return jres(400, { error: 'not connected' })
       const body = await readBody(req)
       const ph = Number(body.ph) || 0, hours = Number(body.hours) || 0
-      const region = String(body.region || '').trim().toLowerCase()
+      const regions = (Array.isArray(body.regions) ? body.regions : []).map((x: unknown) => String(x).trim().toLowerCase()).filter(Boolean)
       if (ph <= 0 || hours <= 0) return jres(400, { error: 'need a positive hashrate and duration' })
       const needTh = ph * 1000
       try {
-        const rigs = (await searchRigs(c, { count: 100 })).map(normRig).filter(Boolean) as Array<ReturnType<typeof normRig> & object>
+        const rigs = (await searchRigs(c, { count: 100, regions })).map(normRig).filter(Boolean) as Array<ReturnType<typeof normRig> & object>
         const withTh = (rigs as any[]).filter(r => r && r.th > 0)
         const minHours = withTh.reduce((m, r) => (r.minhours ? Math.min(m, r.minhours) : m), Infinity)
         const chosen: any[] = []; let gotTh = 0
-        for (const r of withTh) { if (!r.online || r.rented || r.available === false) continue; if (region && r.region !== region) continue; if (r.maxhours && hours > r.maxhours) continue; if (r.minhours && hours < r.minhours) continue; chosen.push(r); gotTh += r.th; if (gotTh >= needTh) break }
+        for (const r of withTh) { if (!r.online || r.rented || r.available === false) continue; if (regions.length && regions.indexOf(r.region) < 0) continue; if (r.maxhours && hours > r.maxhours) continue; if (r.minhours && hours < r.minhours) continue; chosen.push(r); gotTh += r.th; if (gotTh >= needTh) break }
         const out = chosen.map(r => ({ id: r.id, name: r.name, th: r.th, btc: r.btcPerThDay * r.th * (hours / 24) }))
         const totalBtc = out.reduce((s, r) => s + r.btc, 0)
         return jres(200, { needTh, gotTh, hours, enough: gotTh >= needTh, totalBtc, rigs: out, minHours: isFinite(minHours) ? minHours : null })
