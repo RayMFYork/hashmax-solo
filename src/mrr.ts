@@ -16,6 +16,9 @@ import path from 'node:path'
 
 const MRR_BASE = 'https://www.miningrigrentals.com/api/v2'
 export const MRR_REF = '2755749'
+// BCH is SHA-256 with version-rolling (ASICBoost): rent from MRR's "sha256ab" market, not plain
+// "sha256". The saved pool + profile must be the same algo so the rented ASICBoost rigs connect.
+const RIG_ALGO = 'sha256ab'
 
 const STATE_DIR = process.env.HM_STATE_DIR || '/state'
 const CRED_FILE = path.join(STATE_DIR, 'mrr.json')
@@ -27,6 +30,7 @@ export interface MrrCreds {
   stratumPort?: number
   profileId?: number     // cached MRR pool-profile id pointed at this node
   poolId?: number        // cached MRR saved-pool id
+  profileAlgo?: string   // algo the cached profile was built for (so an algo change rebuilds it)
 }
 
 // ---- credential storage (local only) --------------------------------------
@@ -93,7 +97,7 @@ export async function getBalance(creds: MrrCreds) { return mrrCall(creds, 'GET',
 // view (id, name, th, usdPerThDay-ish via btc price) computed defensively across field shapes.
 export async function searchRigs(creds: MrrCreds, opts: { minTh?: number; count?: number; minhours?: number } = {}) {
   const params: Record<string, unknown> = {
-    type: 'sha256', count: opts.count ?? 100, orderby: 'price', orderdir: 'asc',
+    type: RIG_ALGO, count: opts.count ?? 100, orderby: 'price', orderdir: 'asc',
     rented: false, offline: false,
   }
   if (opts.minTh) params.hash = { min: opts.minTh, type: 'th' }
@@ -105,7 +109,7 @@ export async function searchRigs(creds: MrrCreds, opts: { minTh?: number; count?
 
 // Normalize one rig record into {id, name, th, priceBtcPerThDay, minhours, maxhours}.
 // MRR field shapes vary by endpoint/version, so probe the common ones.
-export function normRig(r: any): { id: number; name: string; th: number; btcPerThDay: number; minhours: number; maxhours: number } | null {
+export function normRig(r: any): { id: number; name: string; th: number; btcPerThDay: number; minhours: number; maxhours: number; online: boolean; rented: boolean; available: boolean } | null {
   if (!r) return null
   const id = Number(r.id ?? r.rigid)
   if (!id) return null
@@ -122,11 +126,17 @@ export function normRig(r: any): { id: number; name: string; th: number; btcPerT
   // price is typically per the rig's hash unit per day; convert to per-TH/day
   const unitTh = (toTh[ht] ?? 1)
   const btcPerThDay = unitTh > 0 && hv > 0 ? perUnit / unitTh : perUnit
+  // availability: MRR nests it under status {online, rented, status:'available'}; fall back to top-level.
+  const st = r.status || {}
+  const online = (typeof st.online !== 'undefined') ? !!st.online : !!r.online
+  const rented = !!st.rented
+  const available = (typeof st.status !== 'undefined') ? (String(st.status).toLowerCase() === 'available') : true
   return {
     id, name, th,
     btcPerThDay: isFinite(btcPerThDay) ? btcPerThDay : 0,
     minhours: Number(r.minhours ?? r.minhrs ?? 0) || 0,
     maxhours: Number(r.maxhours ?? r.maxhrs ?? 0) || 0,
+    online, rented, available,
   }
 }
 
@@ -134,26 +144,27 @@ export function normRig(r: any): { id: number; name: string; th: number; btcPerT
 // Returns the profile id to attach to a rental. Pool worker = the BCH payout address, so a found
 // block pays the node operator (minus the app fee).
 export async function ensureProfile(creds: MrrCreds, payoutAddr: string): Promise<number> {
-  if (creds.profileId) return creds.profileId
+  if (creds.profileId && creds.profileAlgo === RIG_ALGO) return creds.profileId
   const host = creds.stratumHost
   const port = creds.stratumPort
   if (!host || !port) throw new Error('set your public stratum endpoint first')
   // 1) saved pool pointing at this node
   const pool = await mrrCall(creds, 'PUT', '/account/pool', {
-    type: 'sha256', name: 'HashMax Solo', host, port, user: payoutAddr, pass: 'x',
+    type: RIG_ALGO, name: 'HashMax Solo', host, port, user: payoutAddr, pass: 'x',
     notes: 'HashMax Solo — solo BCH',
   })
   const poolId = Number(pool?.id ?? pool?.poolid ?? pool?.poolId)
   // 2) profile
-  const prof = await mrrCall(creds, 'PUT', '/account/profile', { name: 'HashMax Solo', algo: 'sha256' })
+  const prof = await mrrCall(creds, 'PUT', '/account/profile', { name: 'HashMax Solo', algo: RIG_ALGO })
   const profileId = Number(prof?.id ?? prof?.profileid ?? prof?.profileId)
   if (!profileId) throw new Error('could not create MRR pool profile')
   // 3) attach pool to profile at priority 0
   if (poolId) {
-    try { await mrrCall(creds, 'PUT', `/account/profile/${profileId}`, { poolid: poolId, priority: 0, algo: 'sha256', name: 'HashMax Solo' }) } catch {}
+    try { await mrrCall(creds, 'PUT', `/account/profile/${profileId}`, { poolid: poolId, priority: 0, algo: RIG_ALGO, name: 'HashMax Solo' }) } catch {}
   }
   creds.poolId = poolId || undefined
   creds.profileId = profileId
+  creds.profileAlgo = RIG_ALGO
   saveCreds(creds)
   return profileId
 }

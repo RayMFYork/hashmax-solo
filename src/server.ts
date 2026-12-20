@@ -250,7 +250,7 @@ tr.off{opacity:.45}
 <div class=calc>
 <label id=lblProb>Chance of a block<div class=inrow><select id=cProb><option value="0.5">50% &mdash; coin flip</option><option value="0.6321">63%</option><option value="0.9" selected>90% &mdash; high</option><option value="0.95">95%</option><option value="0.99">99% &mdash; near&#8209;certain</option></select></div></label>
 <label id=lblBudget style="display:none">Budget<div class=inrow><input id=cBudget type=number min=0 step=any placeholder="0.00"><select id=cBudgetU><option value="btc" selected>BTC</option><option value="usd">USD</option></select></div></label>
-<label>Run it for<div class=inrow><input id=cDur type=number min=0 step=any value=1><select id=cDurU><option value="60">minutes</option><option value="3600" selected>hours</option><option value="86400">days</option></select></div></label>
+<label>Run it for<div class=inrow><input id=cDur type=number min=0 step=any value=3><select id=cDurU><option value="60">minutes</option><option value="3600" selected>hours</option><option value="86400">days</option></select></div><span class=hint style="font-size:11px">MiningRigRentals minimum is 3 hours.</span></label>
 <label>Network difficulty<div class=inrow><input id=cDiff type=number min=0 step=any></div></label>
 </div>
 <div class=hint id=balhint style="margin:-4px 0 10px"></div>
@@ -404,7 +404,8 @@ fetch('mrr/quote',{method:'POST',headers:{'content-type':'application/json'},bod
 if(q.error){g('planmsg').textContent='Quote failed: '+q.error;PLAN=null;return}
 PLAN={rigIds:q.rigs.map(function(r){return r.id}),hours:q.hours};
 t('plrigs',q.rigs.length+' rig'+(q.rigs.length===1?'':'s'));t('plth',fh(q.gotTh*1e12));t('plhours',fdur(q.hours*3600));t('plcost',Number(q.totalBtc).toFixed(6)+' BTC');
-g('planmsg').innerHTML=q.enough?'Covers your target. <b>Confirm</b> below places the rental and charges your MRR BTC balance.':'Only '+fh(q.gotTh*1e12)+' available right now — this is a partial fill for a smaller shot.';
+if(!q.rigs||!q.rigs.length){g('planmsg').innerHTML=q.minHours?'No rigs rent for under <b>'+q.minHours+'h</b> \u2014 that is MiningRigRentals\u2019 minimum. Raise \u201cRun it for\u201d to '+q.minHours+'h or more.':'No rigs available to match right now \u2014 try a longer duration or a bigger budget.';}
+else g('planmsg').innerHTML=q.enough?'Covers your target. <b>Confirm</b> below places the rental and charges your MRR BTC balance.':'Only '+fh(q.gotTh*1e12)+' available right now \u2014 a partial fill for a smaller shot. Confirm to rent it, or raise the duration or budget.';
 }).catch(function(){g('planmsg').textContent='Quote failed.';PLAN=null})}
 function doRent(){if(!PLAN||!PLAN.rigIds.length)return;var b=g('confirmbtn');b.disabled=true;b.textContent='Placing…';
 fetch('mrr/rent',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(PLAN)}).then(function(r){return r.json()}).then(function(res){b.disabled=false;b.textContent='Confirm & rent — spends your BTC';var rr=g('rentresult');rr.style.display='';
@@ -452,6 +453,7 @@ SIZED={ph:ph,hours:t2/3600,prob:p};updateBalHint();
 var note='';
 if(AVAILPH!=null){if(ph>AVAILPH)note='That is more than the ~'+fh(AVAILPH*1e15)+' listed under break-even right now — the button rents what is available for a smaller shot; or stretch the window, or wait for more supply or a lower difficulty.';else note='Enough discounted hashrate is available right now to cover this — the button finds the rigs and points them at this node automatically; you pay any block minus the 0.5% fee.';}
 else note='The button sizes and places the rental here and points the rented hashrate at this node automatically — you pay any block it finds minus the 0.5% fee.';
+if(t2>0&&t2<10800){note='MiningRigRentals\u2019 minimum rental is 3 hours — set at least 3h or the plan finds no rigs. '+note;}
 t('oNote',note);
 }
 function setupCalc(){['cProb','cDur','cDurU','cDiff','cBudget','cBudgetU'].forEach(function(id){var e=g(id);if(!e)return;e.addEventListener('input',function(){if(id==='cDiff')CDIRTY.diff=true;if(id==='cBudget')BUDGET_TOUCHED=true;calc()});e.addEventListener('change',calc)});var mo=g('modeOdds');if(mo)mo.addEventListener('click',function(){setMode('odds')});var mb=g('modeBudget');if(mb)mb.addEventListener('click',function(){setMode('budget')})}
@@ -788,11 +790,13 @@ async function main() {
       const needTh = ph * 1000
       try {
         const rigs = (await searchRigs(c, { count: 100 })).map(normRig).filter(Boolean) as Array<ReturnType<typeof normRig> & object>
+        const withTh = (rigs as any[]).filter(r => r && r.th > 0)
+        const minHours = withTh.reduce((m, r) => (r.minhours ? Math.min(m, r.minhours) : m), Infinity)
         const chosen: any[] = []; let gotTh = 0
-        for (const r of rigs as any[]) { if (!r || r.th <= 0) continue; if (r.maxhours && hours > r.maxhours) continue; if (r.minhours && hours < r.minhours) continue; chosen.push(r); gotTh += r.th; if (gotTh >= needTh) break }
+        for (const r of withTh) { if (!r.online || r.rented || r.available === false) continue; if (r.maxhours && hours > r.maxhours) continue; if (r.minhours && hours < r.minhours) continue; chosen.push(r); gotTh += r.th; if (gotTh >= needTh) break }
         const out = chosen.map(r => ({ id: r.id, name: r.name, th: r.th, btc: r.btcPerThDay * r.th * (hours / 24) }))
         const totalBtc = out.reduce((s, r) => s + r.btc, 0)
-        return jres(200, { needTh, gotTh, hours, enough: gotTh >= needTh, totalBtc, rigs: out })
+        return jres(200, { needTh, gotTh, hours, enough: gotTh >= needTh, totalBtc, rigs: out, minHours: isFinite(minHours) ? minHours : null })
       } catch (e) { return jres(400, { error: (e as Error).message }) }
     }
     if (path.endsWith('/mrr/rent') && req.method === 'POST') {
