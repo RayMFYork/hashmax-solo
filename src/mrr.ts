@@ -40,8 +40,15 @@ export function saveCreds(c: MrrCreds): void {
 export function clearCreds(): void { try { fs.unlinkSync(CRED_FILE) } catch {} }
 
 // ---- signing + transport --------------------------------------------------
-let nonceCounter = Date.now()
-function nextNonce(): number { nonceCounter = Math.max(nonceCounter + 1, Date.now()); return nonceCounter }
+// MRR expects a strictly-increasing, microtime-scale nonce (~16–17 digits — PHP's
+// round(microtime(true)*1e7)). Date.now() in ms (~13 digits) is ~10000x too small and gets
+// rejected as "Bad Nonce". Date.now()*10000 matches the scale; BigInt avoids 2^53 precision loss.
+let nonceCounter = 0n
+function nextNonce(): string {
+  const base = BigInt(Date.now()) * 10000n
+  nonceCounter = nonceCounter >= base ? nonceCounter + 1n : base
+  return nonceCounter.toString()
+}
 
 export function sign(key: string, secret: string, nonce: number | string, endpoint: string): string {
   return crypto.createHmac('sha1', secret).update(String(key) + String(nonce) + String(endpoint)).digest('hex')
