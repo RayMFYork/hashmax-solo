@@ -764,7 +764,7 @@ async function main() {
         out.stratum = c.stratumHost ? `${c.stratumHost}:${c.stratumPort}` : null
         out.hasProfile = !!c.profileId
         try { const w = await whoami(c); out.username = w?.username ?? w?.user ?? null; out.permissions = w?.permissions ?? null } catch (e) { out.authError = (e as Error).message }
-        try { out.balance = await getBalance(c) } catch {}
+        try { out.balance = await getBalance(c) } catch (e) { out.balanceError = (e as Error).message }
       }
       return jres(200, out)
     }

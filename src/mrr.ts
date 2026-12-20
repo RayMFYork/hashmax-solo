@@ -80,7 +80,7 @@ export async function mrrCall(creds: MrrCreds, method: string, endpoint: string,
 
 // ---- high-level helpers ---------------------------------------------------
 export async function whoami(creds: MrrCreds) { return mrrCall(creds, 'GET', '/whoami') }
-export async function getBalance(creds: MrrCreds) { return mrrCall(creds, 'GET', '/account/balance') }
+export async function getBalance(creds: MrrCreds) { return mrrCall(creds, 'GET', '/account/balances') }
 
 // Search available sha256 rigs, cheapest first. We return the raw rigs and also a normalized
 // view (id, name, th, usdPerThDay-ish via btc price) computed defensively across field shapes.
