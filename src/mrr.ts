@@ -100,18 +100,41 @@ export async function getBalance(creds: MrrCreds) { return mrrCall(creds, 'GET',
 // exclusions, which hide most of the market (e.g. all US rigs). The public search returns the whole
 // market across every region; we filter by region/online/hours ourselves. Only the rental itself
 // (createRental / ensureProfile) needs the key. `creds` is kept for signature compatibility.
+// MRR's public /rig returns at most 100 rigs per call, and WHICH 100 you get depends on the sort
+// (orderby). Any single sorted page is a lopsided slice of the market: the cheapest page is almost
+// all offline/rented dead listings, and a US renter never sees US rigs in it (they sit lower in that
+// one ordering). Region[] filter params are ignored on the public endpoint, so the only way to see
+// the whole live market is to pull several differently-sorted pages and merge them by rig id. This
+// surfaces hundreds of rigs across every region (incl. us-west) instead of one skewed window.
+const RIG_SORTS: Array<[string, string]> = [
+  ['hashrate', 'desc'], ['hashrate', 'asc'],
+  ['price', 'desc'], ['price', 'asc'],
+  ['rpi', 'desc'], ['rpi', 'asc'],
+  ['name', 'asc'],
+]
 export async function searchRigs(_creds: MrrCreds, opts: { minTh?: number; count?: number; minhours?: number; regions?: string[] } = {}) {
-  const qs = new URLSearchParams()
-  qs.set('type', RIG_ALGO); qs.set('count', String(opts.count ?? 100))
-  qs.set('orderby', 'price'); qs.set('orderdir', 'asc')
-  qs.set('rented', 'false'); qs.set('offline', 'false')
-  if (opts.minhours) qs.set('minhours', String(opts.minhours))
-  const r = await fetch(`${MRR_BASE}/rig?${qs.toString()}`, { signal: AbortSignal.timeout(20000) })
-  const txt = await r.text()
-  let json: any; try { json = JSON.parse(txt) } catch { json = {} }
-  const data = json?.data ?? json
-  const list: any[] = Array.isArray(data) ? data : (data?.records || data?.rigs || [])
-  return list
+  const fetchPage = async (orderby?: string, orderdir?: string): Promise<any[]> => {
+    const qs = new URLSearchParams()
+    qs.set('type', RIG_ALGO); qs.set('count', '100')
+    qs.set('rented', 'false'); qs.set('offline', 'false')
+    if (orderby) { qs.set('orderby', orderby); qs.set('orderdir', orderdir || 'desc') }
+    if (opts.minhours) qs.set('minhours', String(opts.minhours))
+    try {
+      const r = await fetch(`${MRR_BASE}/rig?${qs.toString()}`, { signal: AbortSignal.timeout(20000) })
+      const txt = await r.text()
+      let json: any; try { json = JSON.parse(txt) } catch { json = {} }
+      const data = json?.data ?? json
+      return Array.isArray(data) ? data : (data?.records || data?.rigs || [])
+    } catch { return [] }
+  }
+  // default page (no orderby) + one page per sort, all in parallel, then dedupe by id
+  const pages = await Promise.all([fetchPage(), ...RIG_SORTS.map(([ob, od]) => fetchPage(ob, od))])
+  const byId = new Map<string, any>()
+  for (const page of pages) for (const rig of page) {
+    const id = String(rig?.id ?? rig?.rigid ?? '')
+    if (id && !byId.has(id)) byId.set(id, rig)
+  }
+  return [...byId.values()]
 }
 
 // Normalize one rig record into {id, name, th, priceBtcPerThDay, minhours, maxhours}.
