@@ -31,6 +31,8 @@ export interface MrrCreds {
   profileId?: number     // cached MRR pool-profile id pointed at this node
   poolId?: number        // cached MRR saved-pool id
   profileAlgo?: string   // algo the cached profile was built for (so an algo change rebuilds it)
+  profileWorker?: string // worker name the cached profile was built with (rebuild if it changes)
+  workerName?: string    // the stratum worker name rented rigs connect as (user-chosen)
 }
 
 // ---- credential storage (local only) --------------------------------------
@@ -109,7 +111,7 @@ export async function searchRigs(creds: MrrCreds, opts: { minTh?: number; count?
 
 // Normalize one rig record into {id, name, th, priceBtcPerThDay, minhours, maxhours}.
 // MRR field shapes vary by endpoint/version, so probe the common ones.
-export function normRig(r: any): { id: number; name: string; th: number; btcPerThDay: number; minhours: number; maxhours: number; online: boolean; rented: boolean; available: boolean } | null {
+export function normRig(r: any): { id: number; name: string; th: number; btcPerThDay: number; minhours: number; maxhours: number; online: boolean; rented: boolean; available: boolean; region: string } | null {
   if (!r) return null
   const id = Number(r.id ?? r.rigid)
   if (!id) return null
@@ -137,20 +139,48 @@ export function normRig(r: any): { id: number; name: string; th: number; btcPerT
     minhours: Number(r.minhours ?? r.minhrs ?? 0) || 0,
     maxhours: Number(r.maxhours ?? r.maxhrs ?? 0) || 0,
     online, rented, available,
+    region: String(r.region ?? '').toLowerCase(),
   }
+}
+
+const TO_TH: Record<string, number> = { h: 1e-12, kh: 1e-9, mh: 1e-6, gh: 1e-3, th: 1, ph: 1e3, eh: 1e6 }
+
+// List the account's rentals as a renter (the rigs we are renting), active only.
+export async function listRentals(creds: MrrCreds) {
+  return mrrCall(creds, 'GET', '/rental', { type: 'renter', history: false, limit: 100 })
+}
+
+// Normalize one rental record for the dashboard: how hard it is actually hashing + when it ends.
+export function normRental(r: any): { id: number; name: string; advTh: number; avgTh: number; percent: number; status: string; endUnix: number; region: string } | null {
+  if (!r) return null
+  const id = Number(r.id ?? r.rentalid); if (!id) return null
+  const name = String(r.rig?.name ?? r.name ?? ('rental ' + id))
+  const adv = r.hashrate?.advertised || {}
+  const avg = r.hashrate?.average || {}
+  const advTh = (Number(adv.hash) || 0) * (TO_TH[String(adv.type || 'th').toLowerCase()] ?? 1)
+  const avgTh = (Number(avg.hash) || 0) * (TO_TH[String(avg.type || 'th').toLowerCase()] ?? 1)
+  const percent = Number(avg.percent) || (advTh > 0 ? (avgTh / advTh) * 100 : 0)
+  const status = (r.status && typeof r.status === 'object') ? String(r.status.status ?? r.status.rental ?? '') : String(r.status ?? '')
+  let endUnix = Number(r.end_unix) || 0
+  if (!endUnix && r.end) { const ms = Date.parse(String(r.end).replace(' UTC', 'Z').replace(' ', 'T')); if (isFinite(ms)) endUnix = Math.round(ms / 1000) }
+  return { id, name, advTh, avgTh, percent, status, endUnix, region: String(r.region ?? '').toLowerCase() }
 }
 
 // Ensure a saved pool + profile pointed at THIS node exist on the MRR account; cache ids on creds.
 // Returns the profile id to attach to a rental. Pool worker = the BCH payout address, so a found
 // block pays the node operator (minus the app fee).
 export async function ensureProfile(creds: MrrCreds, payoutAddr: string): Promise<number> {
-  if (creds.profileId && creds.profileAlgo === RIG_ALGO) return creds.profileId
+  // worker = the stratum username rented rigs connect as. User-chosen name if set, else the
+  // payout address. HashMax Solo pays a block to this name if it is a BCH address, else to the
+  // node's default address — either way the rented hashrate shows under this label on the dashboard.
+  const worker = (creds.workerName && creds.workerName.trim()) || payoutAddr
+  if (creds.profileId && creds.profileAlgo === RIG_ALGO && creds.profileWorker === worker) return creds.profileId
   const host = creds.stratumHost
   const port = creds.stratumPort
   if (!host || !port) throw new Error('set your public stratum endpoint first')
   // 1) saved pool pointing at this node
   const pool = await mrrCall(creds, 'PUT', '/account/pool', {
-    type: RIG_ALGO, name: 'HashMax Solo', host, port, user: payoutAddr, pass: 'x',
+    type: RIG_ALGO, name: 'HashMax Solo', host, port, user: worker, pass: 'x',
     notes: 'HashMax Solo — solo BCH',
   })
   const poolId = Number(pool?.id ?? pool?.poolid ?? pool?.poolId)
@@ -165,6 +195,7 @@ export async function ensureProfile(creds: MrrCreds, payoutAddr: string): Promis
   creds.poolId = poolId || undefined
   creds.profileId = profileId
   creds.profileAlgo = RIG_ALGO
+  creds.profileWorker = worker
   saveCreds(creds)
   return profileId
 }

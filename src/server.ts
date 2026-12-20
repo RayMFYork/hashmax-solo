@@ -27,7 +27,7 @@ import fs from 'node:fs'
 import { RpcClient } from './rpc.js'
 import { JobManager } from './jobmanager.js'
 import { StratumServer } from './stratum.js'
-import { loadCreds, saveCreds, clearCreds, whoami, getBalance, searchRigs, normRig, ensureProfile, createRental } from './mrr.js'
+import { loadCreds, saveCreds, clearCreds, whoami, getBalance, searchRigs, normRig, ensureProfile, createRental, listRentals, normRental } from './mrr.js'
 
 const env = (k: string, d?: string) => process.env[k] ?? d
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
@@ -237,6 +237,9 @@ tr.off{opacity:.45}
 <div class=row><span class=k>Account</span><span class=v id=mrruser>&mdash;</span></div>
 <div class=row><span class=k>BTC balance</span><span class=v id=mrrbal>&mdash;</span></div>
 <div class=row><span class=k>Rigs connect to</span><span class=v id=mrrep>&mdash;</span></div>
+<label style="display:block;margin:10px 0 2px;color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.08em">Worker name</label>
+<div class=inrow><input id=mrrworker type=text autocomplete=off spellcheck=false value="RayYork_MRR"><button class=btn id=mrrworkersave type=button style="margin:0 0 0 8px;padding:8px 12px;white-space:nowrap">Save</button></div>
+<p class=hint id=mrrworkermsg style="margin:4px 0 12px;font-size:11px">Rented rigs show under this name on your dashboard. A BCH address here is paid directly if it finds a block; any other name pays your node&#8217;s default address.</p>
 <button class=btn id=mrrdisc type=button style="border-color:var(--warn);color:var(--warn);text-shadow:none">Disconnect</button>
 </div>
 </div>
@@ -252,6 +255,7 @@ tr.off{opacity:.45}
 <label id=lblBudget style="display:none">Budget<div class=inrow><input id=cBudget type=number min=0 step=any placeholder="0.00"><select id=cBudgetU><option value="btc" selected>BTC</option><option value="usd">USD</option></select></div></label>
 <label>Run it for<div class=inrow><input id=cDur type=number min=0 step=any value=3><select id=cDurU><option value="60">minutes</option><option value="3600" selected>hours</option><option value="86400">days</option></select></div><span class=hint style="font-size:11px">MiningRigRentals minimum is 3 hours.</span></label>
 <label>Network difficulty<div class=inrow><input id=cDiff type=number min=0 step=any></div></label>
+<label>Rig region<div class=inrow><select id=cRegion><option value="">Any region</option></select></div><span class=hint style="font-size:11px">Rent only from rigs near you.</span></label>
 </div>
 <div class=hint id=balhint style="margin:-4px 0 10px"></div>
 <div class=verdict id=cVerdict>&mdash;</div>
@@ -276,6 +280,11 @@ tr.off{opacity:.45}
 <button class=btn id=confirmbtn type=button style="border-color:var(--warn);color:var(--warn);text-shadow:none">Confirm &amp; rent &mdash; spends your BTC</button>
 </div>
 <div id=rentresult style="display:none;margin-top:4px"></div>
+</div>
+<div class=panel id=rentalspanel style="display:none">
+<div class=row><span class=k>Your rented miners</span><span class=v id=rentalssum style="color:var(--dim);font-weight:400">&mdash;</span></div>
+<p class=hint style="margin:4px 0 10px">Live status of the hashrate you have rented and pointed at this node &mdash; whether it is actually hashing.</p>
+<div id=rentalsrows><p class=hint style="margin:0">No active rentals.</p></div>
 </div>
 </section>
 <section class=section id=sec-network>
@@ -380,11 +389,14 @@ var bal=null;MRRBAL=null;if(s.balance){var bb=s.balance.BTC||s.balance.btc;if(bb
 var permBad=MRRPERM&&MRRPERM.rent==='no';
 t('mrrbal',bal!=null?bal:(permBad?'— key needs permissions':'—'));updateBalHint();maybeFillBudget();
 t('mrrep',s.stratum||'not set — add it to rent');
-}else{MRRCONN=false;MRRPERM=null;st.textContent='not connected';st.className='pill wait';g('mrrconn').style.display='';g('mrracct').style.display='none';g('onerent').style.display='none'}
+var wf=g('mrrworker');if(wf&&s.worker&&document.activeElement!==wf)wf.value=s.worker;
+if(g('cRegion')&&g('cRegion').options.length<=1)loadRegions();
+loadRentals();
+}else{MRRCONN=false;MRRPERM=null;st.textContent='not connected';st.className='pill wait';g('mrrconn').style.display='';g('mrracct').style.display='none';g('onerent').style.display='none';if(g('rentalspanel'))g('rentalspanel').style.display='none'}
 }).catch(function(){})}
 function mrrConnect(){var k=g('mrrkey').value.trim(),s=g('mrrsecret').value.trim(),ep=g('mrrstratum').value.trim();if(!k||!s){g('mrrconnmsg').textContent='Enter your API key and secret.';return}
 var btn=g('mrrconnect');btn.disabled=true;g('mrrconnmsg').textContent='Connecting…';
-fetch('mrr/connect',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({key:k,secret:s,stratum:ep})}).then(function(r){return r.json()}).then(function(res){btn.disabled=false;
+fetch('mrr/connect',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({key:k,secret:s,stratum:ep,worker:(g('mrrworker')||{}).value||''})}).then(function(r){return r.json()}).then(function(res){btn.disabled=false;
 if(res.connected){g('mrrkey').value='';g('mrrsecret').value='';g('mrrconnmsg').textContent='';mrrStatus()}else g('mrrconnmsg').textContent='Could not connect: '+(res.error||'unknown');
 }).catch(function(){btn.disabled=false;g('mrrconnmsg').textContent='Connection failed.'})}
 function mrrDisconnect(){fetch('mrr/disconnect',{method:'POST'}).then(function(){mrrStatus()}).catch(function(){})}
@@ -400,7 +412,7 @@ function getPlan(){g('planout').style.display='';g('rentresult').style.display='
 if(!SIZED||!(SIZED.ph>0)||!(SIZED.hours>0)){g('planmsg').textContent='Set a target (odds or budget) and duration above first.';PLAN=null;return}
 var ph=SIZED.ph,hours=SIZED.hours;
 g('planmsg').textContent='Finding rigs…';
-fetch('mrr/quote',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({ph:ph,hours:hours})}).then(function(r){return r.json()}).then(function(q){
+fetch('mrr/quote',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({ph:ph,hours:hours,region:(g('cRegion')||{}).value||''})}).then(function(r){return r.json()}).then(function(q){
 if(q.error){g('planmsg').textContent='Quote failed: '+q.error;PLAN=null;return}
 PLAN={rigIds:q.rigs.map(function(r){return r.id}),hours:q.hours};
 t('plrigs',q.rigs.length+' rig'+(q.rigs.length===1?'':'s'));t('plth',fh(q.gotTh*1e12));t('plhours',fdur(q.hours*3600));t('plcost',Number(q.totalBtc).toFixed(6)+' BTC');
@@ -408,14 +420,20 @@ if(!q.rigs||!q.rigs.length){g('planmsg').innerHTML=q.minHours?'No rigs rent for 
 else g('planmsg').innerHTML=q.enough?'Covers your target. <b>Confirm</b> below places the rental and charges your MRR BTC balance.':'Only '+fh(q.gotTh*1e12)+' available right now \u2014 a partial fill for a smaller shot. Confirm to rent it, or raise the duration or budget.';
 }).catch(function(){g('planmsg').textContent='Quote failed.';PLAN=null})}
 function doRent(){if(!PLAN||!PLAN.rigIds.length)return;var b=g('confirmbtn');b.disabled=true;b.textContent='Placing…';
-fetch('mrr/rent',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(PLAN)}).then(function(r){return r.json()}).then(function(res){b.disabled=false;b.textContent='Confirm & rent — spends your BTC';var rr=g('rentresult');rr.style.display='';
+fetch('mrr/rent',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({rigIds:PLAN.rigIds,hours:PLAN.hours,worker:(g('mrrworker')||{}).value||''})}).then(function(r){return r.json()}).then(function(res){b.disabled=false;b.textContent='Confirm & rent — spends your BTC';var rr=g('rentresult');rr.style.display='';
 if(res.error){rr.innerHTML='<p class=hint style="color:var(--warn)">Rent failed: '+esc(res.error)+'</p>';return}
 rr.innerHTML='<p class=hint style="color:var(--ph)">Placed '+res.placed+' rental'+(res.placed===1?'':'s')+'. The rented hashrate will connect to this node; any block it finds pays you minus the 0.5% fee.</p>';mrrStatus();
 }).catch(function(){b.disabled=false;b.textContent='Confirm & rent — spends your BTC';var rr=g('rentresult');rr.style.display='';rr.innerHTML='<p class=hint style="color:var(--warn)">Rent request failed.</p>'})}
 function rentNow(){var oneRent=g('onerent');var connected=oneRent&&oneRent.style.display!=='none';
 if(connected){if(!SIZED||!(SIZED.ph>0)){t('oNote','Set a target (odds or budget) and a duration first.');return}getPlan();if(oneRent.scrollIntoView)oneRent.scrollIntoView({behavior:'smooth',block:'start'});}
 else{t('oNote','Connect your MiningRigRentals account at the top of this section to rent in one click — your API key stays on this box.');var cn=g('mrrconnect');if(cn&&cn.scrollIntoView)cn.scrollIntoView({behavior:'smooth',block:'center'});}}
-function setupMrr(){var a=g('mrrconnect');if(a)a.addEventListener('click',mrrConnect);var b=g('mrrdisc');if(b)b.addEventListener('click',mrrDisconnect);var c=g('planbtn');if(c)c.addEventListener('click',getPlan);var d=g('confirmbtn');if(d)d.addEventListener('click',doRent);var rb=g('rentbtn');if(rb)rb.addEventListener('click',rentNow);mrrStatus();setInterval(mrrStatus,30000)}
+var REGION_LABELS={'us-east':'US \u2014 East','us-central':'US \u2014 Central','us-west':'US \u2014 West','us-tx':'US \u2014 Texas','us-south':'US \u2014 South','us-se':'US \u2014 Southeast','us-ne':'US \u2014 Northeast','us-nw':'US \u2014 Northwest','ca':'Canada','eu':'Europe','eu-de':'Germany','eu-ru':'Russia','eu-fi':'Finland','eu-pl':'Poland','eu-gb':'United Kingdom','eu-fr':'France','eu-nl':'Netherlands','eu-no':'Norway','eu-se':'Sweden','eu-ua':'Ukraine','ap-sg':'Singapore','ap-jp':'Japan','ap-kr':'South Korea','ap-in':'India','ap':'Asia Pacific','sa-br':'Brazil','sa':'South America','oc-au':'Australia','af':'Africa','af-za':'South Africa'};
+function regLabel(c){return REGION_LABELS[c]||String(c).toUpperCase()}
+function loadRegions(){fetch('mrr/regions',{cache:'no-store'}).then(function(r){return r.json()}).then(function(d){var sel=g('cRegion');if(!sel||!d.regions)return;var cur=sel.value,html='<option value="">Any region</option>';d.regions.forEach(function(r){html+='<option value="'+esc(r.code)+'">'+esc(regLabel(r.code))+' ('+r.count+')</option>'});sel.innerHTML=html;if(cur)sel.value=cur}).catch(function(){})}
+function mrrWorkerSave(){var wf=g('mrrworker');if(!wf)return;var w=wf.value.trim(),b=g('mrrworkersave');if(b){b.disabled=true;b.textContent='Saving…'}fetch('mrr/worker',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({worker:w})}).then(function(r){return r.json()}).then(function(){if(b){b.disabled=false;b.textContent='Saved'}setTimeout(function(){if(b)b.textContent='Save'},1500)}).catch(function(){if(b){b.disabled=false;b.textContent='Save'}})}
+function fmtLeft(u){if(!u)return '\u2014';var s=u-Date.now()/1000;if(s<=0)return 'ending';var h=Math.floor(s/3600),m=Math.floor((s%3600)/60);return h>0?h+'h '+m+'m':m+'m'}
+function loadRentals(){fetch('mrr/rentals',{cache:'no-store'}).then(function(r){return r.json()}).then(function(d){var box=g('rentalsrows'),pan=g('rentalspanel');if(!box)return;var list=d.rentals||[];if(!list.length){box.innerHTML='<p class=hint style="margin:0">No active rentals.</p>';t('rentalssum','none active');if(pan)pan.style.display=MRRCONN?'':'none';return}if(pan)pan.style.display='';var tot=0;list.forEach(function(r){tot+=r.avgTh||0});t('rentalssum',list.length+' rental'+(list.length===1?'':'s')+' \u00b7 '+fh(tot*1e12)+' now');box.innerHTML=list.map(function(r){var pct=Math.round(r.percent||0),live=pct>=50,col=live?'var(--ph)':(pct>=15?'var(--warn)':'#ff6b6b');return '<div style="padding:8px 0;border-top:1px solid var(--line)"><div class=row style="border:0;padding:0"><span class=k><span class="dot '+(live?'live':'dead')+'"></span>'+esc(r.name)+'</span><span class=v style="color:'+col+'">'+pct+'% of hired</span></div><div class=row style="border:0;padding:2px 0 0"><span class=k style="font-size:11px;color:var(--dim)">'+fh((r.avgTh||0)*1e12)+' now \u00b7 '+esc(r.status||'active')+'</span><span class=v style="font-size:11px;color:var(--dim)">ends in '+fmtLeft(r.endUnix)+'</span></div></div>'}).join('')}).catch(function(){})}
+function setupMrr(){var a=g('mrrconnect');if(a)a.addEventListener('click',mrrConnect);var b=g('mrrdisc');if(b)b.addEventListener('click',mrrDisconnect);var c=g('planbtn');if(c)c.addEventListener('click',getPlan);var d=g('confirmbtn');if(d)d.addEventListener('click',doRent);var rb=g('rentbtn');if(rb)rb.addEventListener('click',rentNow);var ws=g('mrrworkersave');if(ws)ws.addEventListener('click',mrrWorkerSave);mrrStatus();setInterval(mrrStatus,30000)}
 var CDIRTY={diff:false};
 var BCHUSD=0,RENTPRICE=0,AVAILPH=null,BTCUSD=0,MRRBAL=null,RENTMODE='odds',SIZED=null,MRRCONN=false,MRRPERM=null,BUDGET_TOUCHED=false;
 function updateBalHint(){var e=g('balhint');if(!e)return;if(RENTMODE!=='budget'){e.textContent='';return}
@@ -765,6 +783,7 @@ async function main() {
       if (c) {
         out.stratum = c.stratumHost ? `${c.stratumHost}:${c.stratumPort}` : null
         out.hasProfile = !!c.profileId
+        out.worker = c.workerName || null
         out.keyHint = c.key ? `${String(c.key).slice(0, 8)}…${String(c.key).slice(-4)}` : null
         try { const w = await whoami(c); out.username = w?.username ?? w?.user ?? null; out.userid = w?.userid ?? null; out.permissions = w?.permissions ?? null } catch (e) { out.authError = (e as Error).message }
         try { out.balance = await getBalance(c) } catch (e) { out.balanceError = (e as Error).message }
@@ -778,14 +797,45 @@ async function main() {
       const creds: any = { key, secret }
       const sh = String(body.stratum || '').trim().replace(/^stratum\+tcp:\/\//, '')
       if (sh) { const parts = sh.split(':'); creds.stratumHost = parts[0]; creds.stratumPort = Number(parts[1]) || stratumPort }
+      const wk = String(body.worker || '').trim().slice(0, 64); if (wk) creds.workerName = wk
       try { const w = await whoami(creds); saveCreds(creds); return jres(200, { connected: true, username: w?.username ?? w?.user ?? null, permissions: w?.permissions ?? null }) }
       catch (e) { return jres(400, { error: (e as Error).message }) }
     }
     if (path.endsWith('/mrr/disconnect') && req.method === 'POST') { clearCreds(); return jres(200, { connected: false }) }
+    if (path.endsWith('/mrr/regions')) {
+      const c = loadCreds(); if (!c) return jres(200, { regions: [] })
+      try {
+        const rigs = (await searchRigs(c, { count: 100 })).map(normRig).filter(Boolean) as any[]
+        const counts: Record<string, number> = {}
+        for (const r of rigs) { if (r && r.th > 0 && r.online && !r.rented && r.available !== false && r.region) counts[r.region] = (counts[r.region] || 0) + 1 }
+        const regions = Object.keys(counts).map(code => ({ code, count: counts[code] })).sort((a, b) => b.count - a.count)
+        return jres(200, { regions })
+      } catch (e) { return jres(200, { regions: [], error: (e as Error).message }) }
+    }
+    if (path.endsWith('/mrr/rentals')) {
+      const c = loadCreds(); if (!c) return jres(200, { rentals: [] })
+      try {
+        const data = await listRentals(c)
+        const list: any[] = Array.isArray(data) ? data : (data?.rentals || data?.records || [])
+        const rentals = list.map(normRental).filter(Boolean)
+        return jres(200, { rentals })
+      } catch (e) { return jres(200, { rentals: [], error: (e as Error).message }) }
+    }
+    if (path.endsWith('/mrr/worker') && req.method === 'POST') {
+      const c = loadCreds(); if (!c) return jres(400, { error: 'not connected' })
+      const body = await readBody(req)
+      const wk = String(body.worker || '').trim().slice(0, 64)
+      c.workerName = wk || undefined
+      // worker changed -> drop the cached pool/profile so the next rent rebuilds it with this name
+      c.profileId = undefined; c.poolId = undefined; c.profileWorker = undefined
+      saveCreds(c)
+      return jres(200, { ok: true, worker: c.workerName || null })
+    }
     if (path.endsWith('/mrr/quote') && req.method === 'POST') {
       const c = loadCreds(); if (!c) return jres(400, { error: 'not connected' })
       const body = await readBody(req)
       const ph = Number(body.ph) || 0, hours = Number(body.hours) || 0
+      const region = String(body.region || '').trim().toLowerCase()
       if (ph <= 0 || hours <= 0) return jres(400, { error: 'need a positive hashrate and duration' })
       const needTh = ph * 1000
       try {
@@ -793,7 +843,7 @@ async function main() {
         const withTh = (rigs as any[]).filter(r => r && r.th > 0)
         const minHours = withTh.reduce((m, r) => (r.minhours ? Math.min(m, r.minhours) : m), Infinity)
         const chosen: any[] = []; let gotTh = 0
-        for (const r of withTh) { if (!r.online || r.rented || r.available === false) continue; if (r.maxhours && hours > r.maxhours) continue; if (r.minhours && hours < r.minhours) continue; chosen.push(r); gotTh += r.th; if (gotTh >= needTh) break }
+        for (const r of withTh) { if (!r.online || r.rented || r.available === false) continue; if (region && r.region !== region) continue; if (r.maxhours && hours > r.maxhours) continue; if (r.minhours && hours < r.minhours) continue; chosen.push(r); gotTh += r.th; if (gotTh >= needTh) break }
         const out = chosen.map(r => ({ id: r.id, name: r.name, th: r.th, btc: r.btcPerThDay * r.th * (hours / 24) }))
         const totalBtc = out.reduce((s, r) => s + r.btc, 0)
         return jres(200, { needTh, gotTh, hours, enough: gotTh >= needTh, totalBtc, rigs: out, minHours: isFinite(minHours) ? minHours : null })
@@ -805,6 +855,7 @@ async function main() {
       const rigIds = (Array.isArray(body.rigIds) ? body.rigIds : []).map(Number).filter(Boolean)
       const hours = Number(body.hours) || 0
       if (!rigIds.length || hours <= 0) return jres(400, { error: 'nothing to rent' })
+      const wk = String(body.worker || '').trim().slice(0, 64); if (wk) { c.workerName = wk; saveCreds(c) }
       try {
         const profileId = await ensureProfile(c, payout!)
         const results: any[] = []
