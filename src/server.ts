@@ -23,6 +23,7 @@
 //   HM_CHAIN_BLOCKS 15                       how many recent blocks to show in the chain strip
 
 import http from 'node:http'
+import fs from 'node:fs'
 import { RpcClient } from './rpc.js'
 import { JobManager } from './jobmanager.js'
 import { StratumServer } from './stratum.js'
@@ -560,9 +561,14 @@ async function main() {
   // Durable reporting → HM. In-memory per-worker stats reset on restart, which made best
   // share diff appear to "go down" every deploy and left nothing for the gamified tracker to
   // read. So we (a) seed our counters from HM on boot and (b) POST per-worker stats every
-  // minute. Opt-in: only runs when HM_REPORT_SECRET is set (shared with HM's /api/bch/report).
+  // minute. Opt-in: runs when a report secret is present — either the HM_REPORT_SECRET env, or a
+  // file at <HM_STATE_DIR>/report-secret on the persistent volume. The file is the tidy way to
+  // carry the secret on Umbrel: it stays out of the public compose and survives app updates.
   const reportUrl = env('HM_REPORT_URL', 'https://rayyork.com/api/bch/report')!
-  const reportSecret = env('HM_REPORT_SECRET')
+  const readStateSecret = (): string | undefined => {
+    try { const v = fs.readFileSync(`${env('HM_STATE_DIR', '/state')}/report-secret`, 'utf8').trim(); return v || undefined } catch { return undefined }
+  }
+  const reportSecret = env('HM_REPORT_SECRET') || readStateSecret()
   const instanceId = env('HM_INSTANCE_ID', 'hashmax-solo-1')!
   if (reportSecret) {
     const auth = { Authorization: `Bearer ${reportSecret}` }
