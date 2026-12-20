@@ -95,22 +95,21 @@ export async function mrrCall(creds: MrrCreds, method: string, endpoint: string,
 export async function whoami(creds: MrrCreds) { return mrrCall(creds, 'GET', '/whoami') }
 export async function getBalance(creds: MrrCreds) { return mrrCall(creds, 'GET', '/account/balance') }
 
-// Search available sha256 rigs, cheapest first. We return the raw rigs and also a normalized
-// view (id, name, th, usdPerThDay-ish via btc price) computed defensively across field shapes.
-export async function searchRigs(creds: MrrCreds, opts: { minTh?: number; count?: number; minhours?: number; regions?: string[] } = {}) {
-  const params: Record<string, unknown> = {
-    type: RIG_ALGO, count: opts.count ?? 100, orderby: 'price', orderdir: 'asc',
-    rented: false, offline: false,
-  }
-  // Region filter. MRR applies the ACCOUNT's default region exclusions to authenticated searches,
-  // which can hide most of the market (e.g. all US rigs). We always send an explicit region filter
-  // to override those defaults: specific regions -> include only them; none -> exclude nothing (all).
-  const regions = (opts.regions || []).map(r => String(r).trim().toLowerCase()).filter(Boolean)
-  if (regions.length) { const rf: Record<string, unknown> = { type: 'include' }; regions.forEach(c => { rf[c] = true }); params.region = rf }
-  else params.region = { type: 'exclude' }
-  if (opts.minTh) params.hash = { min: opts.minTh, type: 'th' }
-  if (opts.minhours) params.minhours = opts.minhours
-  const data = await mrrCall(creds, 'GET', '/rig', params)
+// Search available sha256 ASICBoost rigs, cheapest first. Rig DISCOVERY is public on MRR, so we
+// use the UNAUTHENTICATED endpoint: an authenticated search applies the account's default region
+// exclusions, which hide most of the market (e.g. all US rigs). The public search returns the whole
+// market across every region; we filter by region/online/hours ourselves. Only the rental itself
+// (createRental / ensureProfile) needs the key. `creds` is kept for signature compatibility.
+export async function searchRigs(_creds: MrrCreds, opts: { minTh?: number; count?: number; minhours?: number; regions?: string[] } = {}) {
+  const qs = new URLSearchParams()
+  qs.set('type', RIG_ALGO); qs.set('count', String(opts.count ?? 100))
+  qs.set('orderby', 'price'); qs.set('orderdir', 'asc')
+  qs.set('rented', 'false'); qs.set('offline', 'false')
+  if (opts.minhours) qs.set('minhours', String(opts.minhours))
+  const r = await fetch(`${MRR_BASE}/rig?${qs.toString()}`, { signal: AbortSignal.timeout(20000) })
+  const txt = await r.text()
+  let json: any; try { json = JSON.parse(txt) } catch { json = {} }
+  const data = json?.data ?? json
   const list: any[] = Array.isArray(data) ? data : (data?.records || data?.rigs || [])
   return list
 }
