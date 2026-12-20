@@ -373,12 +373,14 @@ if(a.length>1)t('chainavg','avg '+fgap((a[a.length-1].time-a[0].time)/(a.length-
 function showSec(name){var s=document.querySelectorAll('.section');for(var i=0;i<s.length;i++)s[i].classList.toggle('on',s[i].id==='sec-'+name);var n=document.querySelectorAll('.navitem');for(var j=0;j<n.length;j++)n[j].classList.toggle('active',n[j].getAttribute('data-sec')===name);if(name==='node'){initGlobe();if(LAST&&LAST.peers)updateGlobe(LAST.peers);setTimeout(function(){if(GLOBE){var e=document.getElementById('globe');if(e&&e.clientWidth)GLOBE.width(e.clientWidth).height(e.clientHeight)}},60)}try{history.replaceState(null,'','#'+name)}catch(e){}}
 function setupNav(){var n=document.querySelectorAll('.navitem');for(var i=0;i<n.length;i++){(function(b){b.addEventListener('click',function(){showSec(b.getAttribute('data-sec'))})})(n[i])}var hsh=(location.hash||'').replace('#','');var ok=['overview','miners','node','rent','network'];showSec(ok.indexOf(hsh)>=0?hsh:'overview')}
 function mrrStatus(){fetch('mrr/status',{cache:'no-store'}).then(function(r){return r.json()}).then(function(s){var st=g('mrrstat');if(!st)return;
-if(s.connected){st.textContent=s.authError?'auth error':'connected';st.className='pill '+(s.authError?'wait':'ok');g('mrrconn').style.display='none';g('mrracct').style.display='';g('onerent').style.display='';
+if(s.connected){MRRCONN=true;MRRPERM=s.permissions||null;st.textContent=s.authError?'auth error':'connected';st.className='pill '+(s.authError?'wait':'ok');g('mrrconn').style.display='none';g('mrracct').style.display='';g('onerent').style.display='';
 if(REC_PENDING&&g('planbtn')){REC_PENDING=false;setTimeout(getPlan,400)}
 t('mrruser',s.username||(s.authError?s.authError:'—'));
-var bal='—';MRRBAL=null;if(s.balance){var bb=s.balance.BTC||s.balance.btc;if(bb!=null){var cv=(bb&&typeof bb==='object')?(bb.confirmed!=null?bb.confirmed:bb.balance):bb;if(cv!=null){bal=cv+' BTC';var nv=Number(cv);if(isFinite(nv))MRRBAL=nv}}}t('mrrbal',bal);updateBalHint();
+var bal=null;MRRBAL=null;if(s.balance){var bb=s.balance.BTC||s.balance.btc;if(bb!=null){var cv=(bb&&typeof bb==='object')?(bb.confirmed!=null?bb.confirmed:bb.balance):bb;if(cv!=null){bal=cv+' BTC';var nv=Number(cv);if(isFinite(nv))MRRBAL=nv}}}
+var permBad=MRRPERM&&MRRPERM.rent==='no';
+t('mrrbal',bal!=null?bal:(permBad?'— key needs permissions':'—'));updateBalHint();maybeFillBudget();
 t('mrrep',s.stratum||'not set — add it to rent');
-}else{st.textContent='not connected';st.className='pill wait';g('mrrconn').style.display='';g('mrracct').style.display='none';g('onerent').style.display='none'}
+}else{MRRCONN=false;MRRPERM=null;st.textContent='not connected';st.className='pill wait';g('mrrconn').style.display='';g('mrracct').style.display='none';g('onerent').style.display='none'}
 }).catch(function(){})}
 function mrrConnect(){var k=g('mrrkey').value.trim(),s=g('mrrsecret').value.trim(),ep=g('mrrstratum').value.trim();if(!k||!s){g('mrrconnmsg').textContent='Enter your API key and secret.';return}
 var btn=g('mrrconnect');btn.disabled=true;g('mrrconnmsg').textContent='Connecting…';
@@ -414,13 +416,15 @@ if(connected){if(!SIZED||!(SIZED.ph>0)){t('oNote','Set a target (odds or budget)
 else{t('oNote','Connect your MiningRigRentals account at the top of this section to rent in one click — your API key stays on this box.');var cn=g('mrrconnect');if(cn&&cn.scrollIntoView)cn.scrollIntoView({behavior:'smooth',block:'center'});}}
 function setupMrr(){var a=g('mrrconnect');if(a)a.addEventListener('click',mrrConnect);var b=g('mrrdisc');if(b)b.addEventListener('click',mrrDisconnect);var c=g('planbtn');if(c)c.addEventListener('click',getPlan);var d=g('confirmbtn');if(d)d.addEventListener('click',doRent);var rb=g('rentbtn');if(rb)rb.addEventListener('click',rentNow);mrrStatus();setInterval(mrrStatus,30000)}
 var CDIRTY={diff:false};
-var BCHUSD=0,RENTPRICE=0,AVAILPH=null,BTCUSD=0,MRRBAL=null,RENTMODE='odds',SIZED=null;
+var BCHUSD=0,RENTPRICE=0,AVAILPH=null,BTCUSD=0,MRRBAL=null,RENTMODE='odds',SIZED=null,MRRCONN=false,MRRPERM=null,BUDGET_TOUCHED=false;
 function updateBalHint(){var e=g('balhint');if(!e)return;if(RENTMODE!=='budget'){e.textContent='';return}
-if(MRRBAL!=null){var usd=BTCUSD>0?' (~$'+Math.round(MRRBAL*BTCUSD).toLocaleString()+')':'';e.innerHTML='You have about <b>'+MRRBAL+' BTC</b>'+usd+' to work with.';}
+if(MRRBAL!=null){var usd=BTCUSD>0?' (~$'+Math.round(MRRBAL*BTCUSD).toLocaleString()+')':'';e.innerHTML='You have about <b>'+MRRBAL+' BTC</b>'+usd+' to work with — filled in below.';}
+else if(MRRCONN){e.innerHTML='Connected, but this API key can’t read your balance or place rentals. On MiningRigRentals, edit this API key and turn on the <b>Rentals</b> and account permissions, then Disconnect and reconnect here.';}
 else e.textContent='Connect your MiningRigRentals account above to see how much BTC you have to work with.';}
+function maybeFillBudget(){if(RENTMODE!=='budget'||BUDGET_TOUCHED)return;if(MRRBAL!=null&&MRRBAL>0){var cur=parseFloat(g('cBudget').value)||0;if(cur<=0){g('cBudgetU').value='btc';g('cBudget').value=String(MRRBAL);calc();}}}
 function setMode(m){RENTMODE=m;var ob=g('modeOdds'),bb=g('modeBudget');if(ob)ob.style.opacity=m==='odds'?'1':'.5';if(bb)bb.style.opacity=m==='budget'?'1':'.5';
 var lp=g('lblProb'),lb=g('lblBudget');if(lp)lp.style.display=m==='budget'?'none':'';if(lb)lb.style.display=m==='budget'?'':'none';
-if(m==='budget'&&!(parseFloat(g('cBudget').value)>0)&&MRRBAL!=null){g('cBudgetU').value='btc';g('cBudget').value=String(MRRBAL)}updateBalHint();calc();}
+maybeFillBudget();updateBalHint();calc();}
 function calc(){
 var t2=(parseFloat(g('cDur').value)||0)*parseFloat(g('cDurU').value);
 var D=parseFloat(g('cDiff').value)||0;
@@ -450,7 +454,7 @@ if(AVAILPH!=null){if(ph>AVAILPH)note='That is more than the ~'+fh(AVAILPH*1e15)+
 else note='The button sizes and places the rental here and points the rented hashrate at this node automatically — you pay any block it finds minus the 0.5% fee.';
 t('oNote',note);
 }
-function setupCalc(){['cProb','cDur','cDurU','cDiff','cBudget','cBudgetU'].forEach(function(id){var e=g(id);if(!e)return;e.addEventListener('input',function(){if(id==='cDiff')CDIRTY.diff=true;calc()});e.addEventListener('change',calc)});var mo=g('modeOdds');if(mo)mo.addEventListener('click',function(){setMode('odds')});var mb=g('modeBudget');if(mb)mb.addEventListener('click',function(){setMode('budget')})}
+function setupCalc(){['cProb','cDur','cDurU','cDiff','cBudget','cBudgetU'].forEach(function(id){var e=g(id);if(!e)return;e.addEventListener('input',function(){if(id==='cDiff')CDIRTY.diff=true;if(id==='cBudget')BUDGET_TOUCHED=true;calc()});e.addEventListener('change',calc)});var mo=g('modeOdds');if(mo)mo.addEventListener('click',function(){setMode('odds')});var mb=g('modeBudget');if(mb)mb.addEventListener('click',function(){setMode('budget')})}
 function drawPath(areaId,lineId,s,fit){var area=document.getElementById(areaId),line=document.getElementById(lineId);if(!area||!line)return;if(!s||s.length<2){area.setAttribute('d','');line.setAttribute('d','');return}var W=640,H=120,p=5,min=Infinity,max=-Infinity,i;for(i=0;i<s.length;i++){if(s[i]<min)min=s[i];if(s[i]>max)max=s[i]}if(!fit)min=0;var rng=max-min;if(rng<=0){min=0;rng=max||1}var n=s.length,step=(W-p*2)/(n-1),pts=[];for(i=0;i<n;i++)pts.push([p+i*step,H-p-((s[i]-min)/rng)*(H-p*2)]);var d='M'+pts.map(function(q){return q[0].toFixed(1)+' '+q[1].toFixed(1)}).join(' L');line.setAttribute('d',d);area.setAttribute('d',d+' L'+(W-p).toFixed(1)+' '+(H-p)+' L'+p+' '+(H-p)+' Z')}
 function drawGraph(s){drawPath('garea','gline',s,false)}
 function blockTimes(blocks){if(!blocks||blocks.length<2)return [];var a=blocks.slice().sort(function(x,y){return x.height-y.height}),out=[];for(var i=1;i<a.length;i++){var d=a[i].time-a[i-1].time;out.push(d<0?0:d)}return out}
