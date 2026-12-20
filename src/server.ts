@@ -15,10 +15,10 @@
 //   HM_VARDIFF      1                        1=on, 0=off
 //   HM_TARGET_SHARE_SEC 12                   auto-ramp aim: ~1 advertised share this often
 //   HM_POLL_MS      3000                     template refresh interval
-//   HM_REPORT_URL   https://rayyork.com/api/bch/report   durable stats ingest (HM)
+//   HM_REPORT_URL   https://www.rayyork.com/api/bch/report   durable stats ingest (HM)
 //   HM_REPORT_SECRET                         shared bearer secret; set = reporting ON
 //   HM_INSTANCE_ID  hashmax-solo-1           stable id for this instance's rows
-//   HM_MINING_URL   https://rayyork.com/api/bch/mining   network mining stats (trends+blocks)
+//   HM_MINING_URL   https://www.rayyork.com/api/bch/mining   network mining stats (trends+blocks)
 //   HM_GEO_URL      http://ip-api.com        peer-geolocation base (set empty to turn off the globe map)
 //   HM_CHAIN_BLOCKS 15                       how many recent blocks to show in the chain strip
 
@@ -619,7 +619,7 @@ async function main() {
   // One source of truth: pull HM's BCH rent-to-block signal every minute (cached) so the
   // dashboard shows the exact same verdict HM computes for the RentToMine board.
   let rentSignal: unknown = null
-  const signalUrl = env('HM_SIGNAL_URL', 'https://rayyork.com/api/bch/rent-signal')!
+  const signalUrl = env('HM_SIGNAL_URL', 'https://www.rayyork.com/api/bch/rent-signal')!
   const pullSignal = async () => {
     try { const r = await fetch(signalUrl, { signal: AbortSignal.timeout(8000) }); if (r.ok) rentSignal = await r.json() } catch {}
   }
@@ -631,7 +631,7 @@ async function main() {
   // minute. Opt-in: runs when a report secret is present — either the HM_REPORT_SECRET env, or a
   // file at <HM_STATE_DIR>/report-secret on the persistent volume. The file is the tidy way to
   // carry the secret on Umbrel: it stays out of the public compose and survives app updates.
-  const reportUrl = env('HM_REPORT_URL', 'https://rayyork.com/api/bch/report')!
+  const reportUrl = env('HM_REPORT_URL', 'https://www.rayyork.com/api/bch/report')!
   const stateDir = env('HM_STATE_DIR', '/state')!
   const secretFile = `${stateDir}/report-secret`
   const readStateSecret = (): string | undefined => {
@@ -694,7 +694,7 @@ async function main() {
   // Network mining stats (difficulty trend, hashrate trend, recent blocks) — pulled from HM's
   // one-source-of-truth endpoint every minute so the app and the site show identical numbers.
   let mining: unknown = null
-  const miningUrl = env('HM_MINING_URL', 'https://rayyork.com/api/bch/mining')!
+  const miningUrl = env('HM_MINING_URL', 'https://www.rayyork.com/api/bch/mining')!
   const pullMining = async () => {
     try { const r = await fetch(miningUrl, { signal: AbortSignal.timeout(10000) }); if (r.ok) mining = await r.json() } catch {}
   }
