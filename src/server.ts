@@ -24,6 +24,7 @@
 
 import http from 'node:http'
 import fs from 'node:fs'
+import crypto from 'node:crypto'
 import { RpcClient } from './rpc.js'
 import { JobManager } from './jobmanager.js'
 import { StratumServer } from './stratum.js'
@@ -217,6 +218,16 @@ tr.off{opacity:.45}
 <div class=row style="border-bottom:1px solid var(--grid)"><span class=k>Latest blocks &middot; time between</span><span class=v id=chainavg style="color:var(--dim);font-weight:400">&mdash;</span></div>
 <div id=chain><div class=empty style="padding:14px">waiting for blocks&hellip;</div></div>
 <p class=hint style="margin:2px 2px 12px">Each gap is how long that block took to find. Target is ~10 min &mdash; <b style="color:var(--ph)">green</b> faster, <span style="color:var(--warn)">amber</span>/<span style="color:#ff6b6b">red</span> slower.</p>
+</div>
+<h2 style="margin-top:22px">Leaderboard reporting</h2>
+<div class=panel>
+<div class=row><span class=k>Status</span><span id=repstat class="pill wait">&mdash;</span></div>
+<p class=hint id=repmsg style="margin:4px 0 10px">&mdash;</p>
+<div id=repsecretbox style="display:none">
+<label style="display:block;margin:4px 0 2px;color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.08em">Report secret &mdash; set this on rayyork.com</label>
+<div class=inrow><input id=repsecret type=text readonly spellcheck=false style="font-size:12px"><button class=btn id=repcopy type=button style="margin:0 0 0 8px;padding:8px 12px;white-space:nowrap">Copy</button></div>
+<p class=hint style="margin:6px 0 0;font-size:11px">Paste this into your rayyork.com project on Vercel &rarr; Settings &rarr; Environment Variables &rarr; <b>HM_REPORT_SECRET</b>, then redeploy. Your miners appear on the leaderboard once it matches.</p>
+</div>
 </div>
 </section>
 <section class=section id=sec-rent>
@@ -530,7 +541,15 @@ var br=document.getElementById('blkrows');
 if(m.blocks&&m.blocks.length){br.innerHTML=m.blocks.slice(0,12).map(function(b){
 return '<tr><td class=worker>'+b.height+'</td><td>'+esc(b.pool)+'</td><td>'+b.txs+'</td><td>'+Number(b.reward_bch).toFixed(3)+' BCH</td><td>'+age(b.time)+'</td></tr>'}).join('')}}
 var pd=(rs&&rs.ok&&rs.difficulty)||(m&&m.ok&&m.difficulty)||d.difficulty;if(pd&&!CDIRTY.diff)g('cDiff').value=Math.round(pd);if(!BCHUSD){var pu=(m&&m.ok&&m.bch_usd)||0;if(pu)BCHUSD=pu}calc();
+renderReport(d.reporting);
 LAST=d;renderRows()}
+function renderReport(rep){if(!rep)return;var ok=rep.on&&rep.lastStatus===200;var rs=g('repstat');
+if(rs){rs.textContent=ok?'LIVE':(rep.on?(rep.lastStatus===401?'SECRET MISMATCH':(rep.lastStatus?'ERROR '+rep.lastStatus:'STARTING…')):'OFF');rs.className='pill '+(ok?'ok':'wait')}
+var rm=g('repmsg');
+if(rm){if(ok)rm.textContent='Reporting to the leaderboard — your miners show on rayyork.com/leaderboard.';else if(rep.lastStatus===401)rm.innerHTML='rayyork.com rejected the report (401) — the secret below does not match <b>HM_REPORT_SECRET</b> there yet. Set it to the value below and redeploy.';else if(rep.on)rm.textContent='Secret is ready on this box. Set it on rayyork.com (below) so the leaderboard accepts the reports.';else rm.textContent='No report secret yet — restart the app to generate one.'}
+var box=g('repsecretbox');
+if(box){if(rep.secret&&!ok){box.style.display='';var i=g('repsecret');if(i&&document.activeElement!==i)i.value=rep.secret}else box.style.display='none'}}
+function setupReport(){var c=g('repcopy');if(c)c.addEventListener('click',function(){var i=g('repsecret');if(!i)return;try{i.select()}catch(e){}try{navigator.clipboard.writeText(i.value)}catch(e){try{document.execCommand('copy')}catch(e2){}}c.textContent='Copied';setTimeout(function(){c.textContent='Copy'},1500)})}
 var LAST=null,SKEY=null,SDIR=-1;
 function hv(s,k){var h=s.hashrate||{};return k==='h5'?(h['5m']||0):k==='h10'?(h['10m']||0):k==='h1h'?(h['1h']||0):(h['24h']||0)}
 function sval(s,k){if(k==='label')return String(s.label||s.addr||'').toLowerCase();if(k==='addr')return String(s.addr||'').toLowerCase();if(k==='accepted')return s.accepted||0;if(k==='rejected')return s.rejected||0;if(k==='bestDiff')return s.bestDiff||0;return hv(s,k)}
@@ -549,7 +568,7 @@ th.addEventListener('click',function(){if(SKEY===k)SDIR=-SDIR;else{SKEY=k;SDIR=i
 for(var j=0;j<ths.length;j++){ths[j].classList.remove('sorted');var a=ths[j].querySelector('.ar');if(a)a.remove()}
 th.classList.add('sorted');var sp=document.createElement('span');sp.className='ar';sp.textContent=SDIR<0?'▼':'▲';th.appendChild(sp);renderRows()})})(ths[i])}}
 function tick(){fetch('stats.json',{cache:'no-store'}).then(function(r){return r.json()}).then(render).catch(function(){})}
-setupSort();setupCalc();setupNav();setupMrr();setupAlert();applyEmailParams();tick();setInterval(tick,3000)})();
+setupSort();setupCalc();setupNav();setupMrr();setupAlert();setupReport();applyEmailParams();tick();setInterval(tick,3000)})();
 </script></body></html>`
 
 async function main() {
@@ -613,17 +632,34 @@ async function main() {
   // file at <HM_STATE_DIR>/report-secret on the persistent volume. The file is the tidy way to
   // carry the secret on Umbrel: it stays out of the public compose and survives app updates.
   const reportUrl = env('HM_REPORT_URL', 'https://rayyork.com/api/bch/report')!
+  const stateDir = env('HM_STATE_DIR', '/state')!
+  const secretFile = `${stateDir}/report-secret`
   const readStateSecret = (): string | undefined => {
-    try { const v = fs.readFileSync(`${env('HM_STATE_DIR', '/state')}/report-secret`, 'utf8').trim(); return v || undefined } catch { return undefined }
+    try { const v = fs.readFileSync(secretFile, 'utf8').trim(); return v || undefined } catch { return undefined }
   }
-  const reportSecret = env('HM_REPORT_SECRET') || readStateSecret()
+  let reportSecret = env('HM_REPORT_SECRET') || readStateSecret()
+  let secretSource = env('HM_REPORT_SECRET') ? 'env' : (reportSecret ? 'file' : 'none')
+  // No secret yet? Generate one and persist it to the state volume. The app container runs as root,
+  // so it can write the state dir even though that dir is root-owned (a manual `echo >` as the
+  // umbrel user is denied). This means the box always has a stable secret with zero manual file
+  // edits — the operator just copies it (shown on the dashboard) into HM's HM_REPORT_SECRET once.
+  if (!reportSecret) {
+    try {
+      fs.mkdirSync(stateDir, { recursive: true })
+      reportSecret = crypto.randomBytes(24).toString('hex')
+      fs.writeFileSync(secretFile, reportSecret)
+      secretSource = 'generated'
+      console.log(`generated report secret at ${secretFile}`)
+    } catch (e) { reportSecret = undefined; console.log('could not generate report secret:', (e as Error).message) }
+  }
   const instanceId = env('HM_INSTANCE_ID', 'hashmax-solo-1')!
-  // Reporting status, surfaced in /stats.json so the leaderboard link can be diagnosed without
-  // digging through container logs: whether reporting is on, where the secret came from, and the
-  // HTTP status of the last POST to HM (200 = accepted, 401 = secret mismatch, etc.).
+  // Reporting status, surfaced in /stats.json so the leaderboard link can be set up and diagnosed
+  // from the dashboard: whether reporting is on, where the secret came from, the secret itself (to
+  // copy into HM), and the HTTP status of the last POST (200 = accepted, 401 = secret mismatch).
   const reportStatus: any = {
     on: !!reportSecret,
-    source: env('HM_REPORT_SECRET') ? 'env' : (readStateSecret() ? 'file' : 'none'),
+    source: secretSource,
+    secret: reportSecret || null,
   }
   if (reportSecret) {
     const auth = { Authorization: `Bearer ${reportSecret}` }
