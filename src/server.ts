@@ -287,6 +287,8 @@ tr.off{opacity:.45}
 <div class=row><span class=k>Total hashrate</span><span class=v id=plth>&mdash;</span></div>
 <div class=row><span class=k>Duration</span><span class=v id=plhours>&mdash;</span></div>
 <div class=row><span class=k>Total cost</span><span class=v id=plcost>&mdash;</span></div>
+<div class=row><span class=k>Chance of a block</span><span class=v id=plprob style="color:var(--ph)">&mdash;</span></div>
+<div class=row><span class=k>Worth it?</span><span class=v id=plev>&mdash;</span></div>
 <p class=hint id=planmsg style="margin:10px 0"></p>
 <button class=btn id=confirmbtn type=button style="border-color:var(--warn);color:var(--warn);text-shadow:none">Confirm &amp; rent &mdash; spends your BTC</button>
 </div>
@@ -428,6 +430,17 @@ fetch('mrr/quote',{method:'POST',headers:{'content-type':'application/json'},bod
 if(q.error){g('planmsg').textContent='Quote failed: '+q.error;PLAN=null;return}
 PLAN={rigIds:q.rigs.map(function(r){return r.id}),hours:q.hours};
 t('plrigs',q.rigs.length+' rig'+(q.rigs.length===1?'':'s'));t('plth',fh(q.gotTh*1e12));t('plhours',fdur(q.hours*3600));t('plcost',Number(q.totalBtc).toFixed(6)+' BTC');
+(function(){var pp=g('plprob'),pe=g('plev');if(!pp||!pe)return;
+if(!q.rigs||!q.rigs.length||!(q.gotTh>0)||!(DIFF>0)){pp.textContent='\u2014';pe.textContent='\u2014';pe.style.color='';return}
+// chance of >=1 block: P = 1 - e^(-E), E = hashes_tried / hashes_per_block = H*t / (D * 2^32)
+var E=(q.gotTh*1e12*q.hours*3600)/(DIFF*4294967296),P=1-Math.exp(-E);
+pp.textContent='~'+(P>=0.995?'99+':Math.round(P*100))+'%'+(E>=1.3?'  ('+E.toFixed(1)+' blocks expected)':'');
+var costUsd=BTCUSD>0?Number(q.totalBtc)*BTCUSD:null,blockUsd=BCHUSD>0?REWARDBCH*BCHUSD:0;
+if(blockUsd>0&&costUsd!=null){var ev=E*blockUsd-costUsd,pos=ev>=0;
+pe.innerHTML=(pos?'+':'\u2212')+'$'+Math.abs(Math.round(ev)).toLocaleString()+' <span style="font-size:11px;color:var(--dim);font-weight:400">expected '+(pos?'profit':'loss')+' vs '+(blockUsd?'$'+Math.round(blockUsd).toLocaleString()+' block':'reward')+'</span>';
+pe.style.color=pos?'var(--ph)':'#ff6b6b';}
+else{pe.textContent='\u2014';pe.style.color='';}
+})();
 if(!q.rigs||!q.rigs.length){g('planmsg').innerHTML=q.minHours?'No rigs rent for under <b>'+q.minHours+'h</b> \u2014 that is MiningRigRentals\u2019 minimum. Raise \u201cRun it for\u201d to '+q.minHours+'h or more.':'No rigs available to match right now \u2014 try a longer duration or a bigger budget.';}
 else g('planmsg').innerHTML=q.enough?'Covers your target. <b>Confirm</b> below places the rental and charges your MRR BTC balance.':'Only '+fh(q.gotTh*1e12)+' available right now \u2014 a partial fill for a smaller shot. Confirm to rent it, or raise the duration or budget.';
 }).catch(function(){g('planmsg').textContent='Quote failed.';PLAN=null})}
@@ -447,7 +460,7 @@ function fmtLeft(u){if(!u)return '\u2014';var s=u-Date.now()/1000;if(s<=0)return
 function loadRentals(){fetch('mrr/rentals',{cache:'no-store'}).then(function(r){return r.json()}).then(function(d){var box=g('rentalsrows'),pan=g('rentalspanel');if(!box)return;var list=d.rentals||[];if(!list.length){box.innerHTML='<p class=hint style="margin:0">No active rentals.</p>';t('rentalssum','none active');if(pan)pan.style.display=MRRCONN?'':'none';return}if(pan)pan.style.display='';var tot=0;list.forEach(function(r){tot+=r.avgTh||0});t('rentalssum',list.length+' rental'+(list.length===1?'':'s')+' \u00b7 '+fh(tot*1e12)+' now');box.innerHTML=list.map(function(r){var pct=Math.round(r.percent||0),live=pct>=50,col=live?'var(--ph)':(pct>=15?'var(--warn)':'#ff6b6b');return '<div style="padding:8px 0;border-top:1px solid var(--line)"><div class=row style="border:0;padding:0"><span class=k><span class="dot '+(live?'live':'dead')+'"></span>'+esc(r.name)+'</span><span class=v style="color:'+col+'">'+pct+'% of hired</span></div><div class=row style="border:0;padding:2px 0 0"><span class=k style="font-size:11px;color:var(--dim)">'+fh((r.avgTh||0)*1e12)+' now \u00b7 '+esc(r.status||'active')+'</span><span class=v style="font-size:11px;color:var(--dim)">ends in '+fmtLeft(r.endUnix)+'</span></div></div>'}).join('')}).catch(function(){})}
 function setupMrr(){var a=g('mrrconnect');if(a)a.addEventListener('click',mrrConnect);var b=g('mrrdisc');if(b)b.addEventListener('click',mrrDisconnect);var c=g('planbtn');if(c)c.addEventListener('click',getPlan);var d=g('confirmbtn');if(d)d.addEventListener('click',doRent);var rb=g('rentbtn');if(rb)rb.addEventListener('click',rentNow);var ws=g('mrrworkersave');if(ws)ws.addEventListener('click',mrrWorkerSave);mrrStatus();setInterval(mrrStatus,30000)}
 var CDIRTY={diff:false};
-var BCHUSD=0,RENTPRICE=0,AVAILPH=null,BTCUSD=0,MRRBAL=null,RENTMODE='odds',SIZED=null,MRRCONN=false,MRRPERM=null,BUDGET_TOUCHED=false;
+var BCHUSD=0,RENTPRICE=0,AVAILPH=null,BTCUSD=0,MRRBAL=null,RENTMODE='odds',SIZED=null,MRRCONN=false,MRRPERM=null,BUDGET_TOUCHED=false,DIFF=0,REWARDBCH=3.125;
 function updateBalHint(){var e=g('balhint');if(!e)return;if(RENTMODE!=='budget'){e.textContent='';return}
 if(MRRBAL!=null){var usd=BTCUSD>0?' (~$'+Math.round(MRRBAL*BTCUSD).toLocaleString()+')':'';e.innerHTML='You have about <b>'+MRRBAL+' BTC</b>'+usd+' to work with — filled in below.';}
 else if(MRRCONN){e.innerHTML='Connected, but this API key can’t read your balance or place rentals. On MiningRigRentals, edit this API key and turn on the <b>Rentals</b> and account permissions, then Disconnect and reconnect here.';}
@@ -528,6 +541,8 @@ if(rs&&rs.ok){var green=rs.verdict==='rent';rv.textContent=green?'RENT NOW':(rs.
 RENTPRICE=Number(rs.cost_usd_per_ph_day)||Number(rs.cheapest_usd_per_ph_day)||0;
 if(rs.bch_usd)BCHUSD=Number(rs.bch_usd);
 if(rs.btc_usd)BTCUSD=Number(rs.btc_usd);
+if(rs.difficulty)DIFF=Number(rs.difficulty);
+if(rs.reward_bch)REWARDBCH=Number(rs.reward_bch);
 if(rs.rigs&&rs.rigs.length){var av=0;for(var ri=0;ri<rs.rigs.length;ri++){av+=Number(rs.rigs[ri].advertised_ths)||0}AVAILPH=av/1000}else AVAILPH=green?0:null;
 if(rs.difficulty&&!CDIRTY.diff)g('cDiff').value=Math.round(rs.difficulty);
 }else if(rv){rv.textContent='—';rv.className='pill wait'}
@@ -540,7 +555,7 @@ t('mblk',fdur(ra));setRentWindow(ra);
 var br=document.getElementById('blkrows');
 if(m.blocks&&m.blocks.length){br.innerHTML=m.blocks.slice(0,12).map(function(b){
 return '<tr><td class=worker>'+b.height+'</td><td>'+esc(b.pool)+'</td><td>'+b.txs+'</td><td>'+Number(b.reward_bch).toFixed(3)+' BCH</td><td>'+age(b.time)+'</td></tr>'}).join('')}}
-var pd=(rs&&rs.ok&&rs.difficulty)||(m&&m.ok&&m.difficulty)||d.difficulty;if(pd&&!CDIRTY.diff)g('cDiff').value=Math.round(pd);if(!BCHUSD){var pu=(m&&m.ok&&m.bch_usd)||0;if(pu)BCHUSD=pu}calc();
+var pd=(rs&&rs.ok&&rs.difficulty)||(m&&m.ok&&m.difficulty)||d.difficulty;if(pd&&!CDIRTY.diff)g('cDiff').value=Math.round(pd);if(pd)DIFF=Number(pd);if(!BCHUSD){var pu=(m&&m.ok&&m.bch_usd)||0;if(pu)BCHUSD=pu}calc();
 renderReport(d.reporting);
 LAST=d;renderRows()}
 function renderReport(rep){if(!rep)return;var ok=rep.on&&rep.lastStatus===200;var rs=g('repstat');
