@@ -10,7 +10,11 @@ import { coinbaseMerkleBranch } from './merkle.js'
 import { targetFromBits } from './block.js'
 import type { Job } from './validator.js'
 
-export const EXTRANONCE2_SIZE = 4
+// 8 bytes (not the ckpool-default 4) so hashrate marketplaces — Braiins Hashpower, NiceHash —
+// have enough extranonce2 space to carve a unique sub-range per rented rig; they refuse a pool
+// whose extranonce2 is too small to split. MRR and direct miners work fine with 8 too. The
+// coinbase scriptSig (height push + en1(4) + en2(8) + tag) stays well under the 100-byte limit.
+export const EXTRANONCE2_SIZE = 8
 
 export interface Template {
   jobId: string

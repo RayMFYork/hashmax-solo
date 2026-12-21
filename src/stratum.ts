@@ -28,7 +28,7 @@ import { randomBytes } from 'node:crypto'
 import type { RpcClient } from './rpc.js'
 import { serializeBlock, blockHash } from './block.js'
 import { validateShare, type Job } from './validator.js'
-import { JobManager, type Template } from './jobmanager.js'
+import { JobManager, EXTRANONCE2_SIZE, type Template } from './jobmanager.js'
 import { prevhashToStratum, difficultyFromTarget, VERSION_ROLLING_MASK } from './stratum-encoding.js'
 
 const MAX_TARGET = (1n << 256n) - 1n             // so validateShare always returns the hash + isBlock
@@ -125,6 +125,8 @@ export class StratumServer {
   private recent = new Map<string, Template>() // jobId → template (small window)
   private workers = new Map<string, WorkerAgg>() // worker username → aggregate
   private timer: NodeJS.Timeout | null = null
+  private tipTimer: NodeJS.Timeout | null = null
+  private ticking = false
   bestDiff = 0
   blocksFound = 0
   constructor(private o: StratumOpts) {
@@ -140,9 +142,27 @@ export class StratumServer {
     try { const { template } = await this.o.jm.refresh(); this.remember(template) }
     catch (e) { this.log('node not ready for templates yet (syncing?):', (e as Error).message) }
     this.timer = setInterval(() => this.tick().catch(e => this.log('waiting for node:', (e as Error).message)), this.o.pollMs ?? 3000)
+    // Fast new-block notify. getblocktemplate polling (above, ~3s) leaves a window where rigs
+    // keep hashing the old block after the network moves on — wasted work and a small orphan
+    // risk on a win. getbestblockhash is a tiny RPC, so we poll the tip a few times a second
+    // and push a fresh clean job the instant it changes, shrinking that window from ~3s to a
+    // few hundred ms — with no node reconfig and no extra dependency. The 3s tick stays as the
+    // safety-net (and runs the vardiff sweep); tick() is reentrancy-guarded so they never race.
+    const tipMs = Number(process.env.HM_TIP_WATCH_MS ?? 300)
+    if (tipMs > 0) {
+      this.tipTimer = setInterval(async () => {
+        try {
+          const tip = await this.o.rpc.call('getbestblockhash', [])
+          if (typeof tip === 'string' && this.o.jm.current && tip !== this.o.jm.current.prevHashBE) {
+            await this.tick()
+          }
+        } catch { /* node momentarily busy — the 3s tick still covers it */ }
+      }, tipMs)
+    }
   }
   async stop(): Promise<void> {
     if (this.timer) clearInterval(this.timer)
+    if (this.tipTimer) clearInterval(this.tipTimer)
     for (const c of this.conns) c.sock.destroy()
     await new Promise<void>(r => this.server.close(() => r()))
   }
@@ -172,13 +192,17 @@ export class StratumServer {
   }
 
   private async tick() {
-    this.sweepDifficulty()
-    const { template, newTip } = await this.o.jm.refresh()
-    this.remember(template)
-    if (newTip) {
-      this.log(`new tip → job ${template.jobId} @ height ${template.height} (${this.minerCount} miners)`)
-      for (const c of this.conns) if (c.authorized) this.sendJob(c, template, true)
-    }
+    if (this.ticking) return            // the fast tip-watch and the 3s poll share this; never race
+    this.ticking = true
+    try {
+      this.sweepDifficulty()
+      const { template, newTip } = await this.o.jm.refresh()
+      this.remember(template)
+      if (newTip) {
+        this.log(`new tip → job ${template.jobId} @ height ${template.height} (${this.minerCount} miners)`)
+        for (const c of this.conns) if (c.authorized) this.sendJob(c, template, true)
+      }
+    } finally { this.ticking = false }
   }
 
   private agg(c: Conn): WorkerAgg {
@@ -358,7 +382,7 @@ export class StratumServer {
         }
         c.send({ id: msg.id, result, error: null })
       } else if (msg.method === 'mining.subscribe') {
-        c.send({ id: msg.id, result: [[['mining.set_difficulty', 'hm'], ['mining.notify', 'hm']], c.extranonce1.toString('hex'), 4], error: null })
+        c.send({ id: msg.id, result: [[['mining.set_difficulty', 'hm'], ['mining.notify', 'hm']], c.extranonce1.toString('hex'), EXTRANONCE2_SIZE], error: null })
       } else if (msg.method === 'mining.authorize') {
         c.worker = String(msg.params?.[0] ?? 'anon')
         // Honor a "d=<diff>" password (MRR/cgminer convention) as the starting difficulty,
