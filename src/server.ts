@@ -664,6 +664,9 @@ async function main() {
   // file at <HM_STATE_DIR>/report-secret on the persistent volume. The file is the tidy way to
   // carry the secret on Umbrel: it stays out of the public compose and survives app updates.
   const reportUrl = env('HM_REPORT_URL', 'https://www.rayyork.com/api/bch/report')!
+  // Node country code (ISO-2), filled in by pullPeers once the node's own IP is geolocated.
+  // Declared here (ahead of the reporting closure) so the report never hits a TDZ on first run.
+  let homeCc: string | null = null
   const stateDir = env('HM_STATE_DIR', '/state')!
   const secretFile = `${stateDir}/report-secret`
   const readStateSecret = (): string | undefined => {
@@ -705,15 +708,34 @@ async function main() {
         console.log(`seeded ${j.workers?.length ?? 0} worker(s) from HM`)
       }
     } catch (e) { reportStatus.seedError = (e as Error).message; console.log('boot-seed skipped:', (e as Error).message) }
+    // Map a stratum user-agent to a short, friendly miner-type label for the leaderboard tag.
+    // Purely cosmetic; unknown agents fall back to their first token, or 'Unknown'.
+    const minerType = (ua: string): string | null => {
+      const s = (ua || '').toLowerCase()
+      if (!s) return null
+      if (s.includes('bosminer') || s.includes('braiins')) return 'Braiins OS'
+      if (s.includes('nicehash')) return 'NiceHash'
+      if (s.includes('miningrigrentals') || s.includes('mrr')) return 'MiningRigRentals'
+      if (s.includes('luxor')) return 'Luxor'
+      if (s.includes('antminer') || s.includes('bmminer')) return 'Antminer'
+      if (s.includes('whatsminer') || s.includes('btminer')) return 'Whatsminer'
+      if (s.includes('avalon')) return 'Avalon'
+      if (s.includes('cgminer')) return 'CGMiner'
+      if (s.includes('bfgminer')) return 'BFGMiner'
+      if (s.includes('cpuminer')) return 'CPUMiner'
+      const tok = ua.split(/[\/\s]/)[0]?.slice(0, 24).trim()
+      return tok || 'Unknown'
+    }
     const report = async () => {
       try {
         const workers = server.minerStats().map(s => ({
           worker: s.worker, address: s.addr, best_diff: s.bestDiff,
           accepted: s.accepted, rejected: s.rejected, hashrate: s.hashrate['1h'] ?? 0,
+          miner_type: minerType(s.agent),
         }))
         const r = await fetch(reportUrl, {
           method: 'POST', headers: { ...auth, 'content-type': 'application/json' },
-          body: JSON.stringify({ instance_id: instanceId, blocks_found: server.blocksFound, workers }),
+          body: JSON.stringify({ instance_id: instanceId, blocks_found: server.blocksFound, country: homeCc, workers }),
           signal: AbortSignal.timeout(8000),
         })
         reportStatus.lastStatus = r.status; reportStatus.lastAt = Date.now(); reportStatus.workers = workers.length; delete reportStatus.lastError
@@ -737,7 +759,7 @@ async function main() {
   // IPs, so the dashboard can draw who this node is wired to across the world.
   let peerInfo: unknown = null
   const geoCache = new Map<string, { lat: number; lon: number; city?: string; country?: string; cc?: string } | null>()
-  let homeGeo: { lat: number; lon: number; city?: string; country?: string } | null = null
+  let homeGeo: { lat: number; lon: number; city?: string; country?: string; cc?: string } | null = null
   const geoBase = (env('HM_GEO_URL', 'http://ip-api.com') || '').replace(/\/$/, '')  // free, no key; empty = off
   const peerHost = (addr: string): string | null => {
     if (!addr) return null
@@ -773,8 +795,8 @@ async function main() {
       try { const n = await rpc.call('getnetworkinfo'); subversion = n?.subversion ?? null } catch {}
       if (!homeGeo && geoBase) {
         try {
-          const r = await fetch(`${geoBase}/json/?fields=status,lat,lon,city,country`, { signal: AbortSignal.timeout(9000) })
-          if (r.ok) { const g = await r.json() as any; if (g.status === 'success') homeGeo = { lat: g.lat, lon: g.lon, city: g.city, country: g.country } }
+          const r = await fetch(`${geoBase}/json/?fields=status,lat,lon,city,country,countryCode`, { signal: AbortSignal.timeout(9000) })
+          if (r.ok) { const g = await r.json() as any; if (g.status === 'success') { homeGeo = { lat: g.lat, lon: g.lon, city: g.city, country: g.country, cc: g.countryCode }; homeCc = g.countryCode ?? null } }
         } catch {}
       }
       const hosts = [...new Set(peers.map(p => peerHost(p.addr)).filter(Boolean) as string[])]

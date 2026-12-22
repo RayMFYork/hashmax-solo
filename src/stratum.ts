@@ -83,6 +83,7 @@ export interface StratumOpts {
 export interface MinerStat {
   worker: string; label: string; addr: string; fallback: boolean; online: boolean
   accepted: number; rejected: number; bestDiff: number
+  agent: string                      // stratum user-agent from mining.subscribe (miner-type tag)
   hashrate: Record<string, number>  // keyed by WINDOWS[].key
 }
 
@@ -91,6 +92,7 @@ interface WorkerAgg {
   worker: string; label: string; addr: string; fallback: boolean
   live: number                       // number of live authorized connections
   accepted: number; rejected: number; bestDiff: number
+  agent: string                      // last-seen stratum user-agent (mining.subscribe param 0)
   firstShareAt: number; lastShareAt: number
   buckets: Map<number, number>       // minute index → summed credited difficulty
 }
@@ -116,6 +118,7 @@ interface Conn {
   probeBelow: number                // of those, how many landed well below the advertised diff
   jobCache: { jobId: string; job: Job } | null
   lastDiffSent: number
+  agent: string                     // user-agent string from mining.subscribe (param 0)
   send: (o: unknown) => void
 }
 
@@ -208,10 +211,11 @@ export class StratumServer {
   private agg(c: Conn): WorkerAgg {
     let a = this.workers.get(c.worker)
     if (!a) {
-      a = { worker: c.worker, label: c.label, addr: c.payoutAddr, fallback: c.fallback, live: 0, accepted: 0, rejected: 0, bestDiff: 0, firstShareAt: 0, lastShareAt: 0, buckets: new Map() }
+      a = { worker: c.worker, label: c.label, addr: c.payoutAddr, fallback: c.fallback, live: 0, accepted: 0, rejected: 0, bestDiff: 0, agent: '', firstShareAt: 0, lastShareAt: 0, buckets: new Map() }
       this.workers.set(c.worker, a)
     }
     a.label = c.label; a.addr = c.payoutAddr; a.fallback = c.fallback
+    if (c.agent) a.agent = c.agent
     return a
   }
 
@@ -353,7 +357,7 @@ export class StratumServer {
       if (a.live === 0 && a.lastShareAt && now - a.lastShareAt > 86400_000) continue // drop >24h idle
       const hashrate: Record<string, number> = {}
       for (const w of WINDOWS) hashrate[w.key] = this.hashrateOver(a, w.sec)
-      out.push({ worker: a.worker, label: a.label, addr: a.addr, fallback: a.fallback, online: a.live > 0, accepted: a.accepted, rejected: a.rejected, bestDiff: a.bestDiff, hashrate })
+      out.push({ worker: a.worker, label: a.label, addr: a.addr, fallback: a.fallback, online: a.live > 0, accepted: a.accepted, rejected: a.rejected, bestDiff: a.bestDiff, agent: a.agent || '', hashrate })
     }
     return out.sort((x, y) => (Number(y.online) - Number(x.online)) || (y.hashrate['5m'] - x.hashrate['5m']))
   }
@@ -364,7 +368,7 @@ export class StratumServer {
       versionMask: 0, authorized: false, worker: 'anon', label: '',
       payoutAddr: this.o.defaultAddr, payoutScript: this.o.defaultScript, fallback: true,
       recentAchieved: [], winStart: 0, winCount: 0, pinned: false, probe: 0, probeBelow: 0,
-      jobCache: null, lastDiffSent: -1,
+      jobCache: null, lastDiffSent: -1, agent: '',
       send: (o: unknown) => { try { sock.write(JSON.stringify(o) + '\n') } catch {} },
     }
     this.conns.add(c)
@@ -382,6 +386,9 @@ export class StratumServer {
         }
         c.send({ id: msg.id, result, error: null })
       } else if (msg.method === 'mining.subscribe') {
+        // param 0 is the miner's user-agent (e.g. "bosminer", "cgminer/4.12.0", "NiceHash/1.0").
+        // Kept for the leaderboard miner-type tag; purely informational, never trusted for logic.
+        c.agent = String(msg.params?.[0] ?? '').slice(0, 80)
         c.send({ id: msg.id, result: [[['mining.set_difficulty', 'hm'], ['mining.notify', 'hm']], c.extranonce1.toString('hex'), EXTRANONCE2_SIZE], error: null })
       } else if (msg.method === 'mining.authorize') {
         c.worker = String(msg.params?.[0] ?? 'anon')
