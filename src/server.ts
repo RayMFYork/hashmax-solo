@@ -252,9 +252,11 @@ tr.off{opacity:.45}
 <div class=row><span class=k>Account</span><span class=v id=mrruser>&mdash;</span></div>
 <div class=row><span class=k>BTC balance</span><span class=v id=mrrbal>&mdash;</span></div>
 <div class=row><span class=k>Rigs connect to</span><span class=v id=mrrep>&mdash;</span></div>
-<label style="display:block;margin:10px 0 2px;color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.08em">Worker name</label>
-<div class=inrow><input id=mrrworker type=text autocomplete=off spellcheck=false value="RayYork_MRR"><button class=btn id=mrrworkersave type=button style="margin:0 0 0 8px;padding:8px 12px;white-space:nowrap">Save</button></div>
-<p class=hint id=mrrworkermsg style="margin:4px 0 12px;font-size:11px">Rented rigs show under this name on your dashboard. A BCH address here is paid directly if it finds a block; any other name pays your node&#8217;s default address.</p>
+<label style="display:block;margin:10px 0 2px;color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.08em">BCH payout address</label>
+<input id=mrraddr type=text autocomplete=off spellcheck=false placeholder="bitcoincash:q&#8230; (blank = node default)" value="">
+<label style="display:block;margin:10px 0 2px;color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.08em">Worker name <span style="text-transform:none;letter-spacing:0;color:var(--dim)">&mdash; optional label</span></label>
+<div class=inrow><input id=mrrworker type=text autocomplete=off spellcheck=false placeholder="e.g. RayYork_MRR" value=""><button class=btn id=mrrworkersave type=button style="margin:0;padding:8px 12px;white-space:nowrap">Save</button></div>
+<p class=hint id=mrrworkermsg style="margin:4px 0 12px;font-size:11px">A found block pays straight to the <b>BCH address</b> &mdash; leave it blank to use your node&#8217;s default address. The <b>worker name</b> is just a label so you can tell rentals apart on your dashboard. Rented rigs connect as <b>address.worker</b>.</p>
 <button class=btn id=mrrdisc type=button style="border-color:var(--warn);color:var(--warn);text-shadow:none">Disconnect</button>
 </div>
 </div>
@@ -406,14 +408,14 @@ var bal=null;MRRBAL=null;if(s.balance){var bb=s.balance.BTC||s.balance.btc;if(bb
 var permBad=MRRPERM&&MRRPERM.rent==='no';
 t('mrrbal',bal!=null?bal:(permBad?'— key needs permissions':'—'));updateBalHint();maybeFillBudget();
 t('mrrep',s.stratum||'not set — add it to rent');
-var wf=g('mrrworker');if(wf&&s.worker&&document.activeElement!==wf)wf.value=s.worker;
+if(s.worker)mrrSetWorker(s.worker);
 if(g('cRegion')&&g('cRegion').querySelectorAll('input').length===0)loadRegions();
 loadRentals();
 }else{MRRCONN=false;MRRPERM=null;st.textContent='not connected';st.className='pill wait';g('mrrconn').style.display='';g('mrracct').style.display='none';g('onerent').style.display='none';if(g('rentalspanel'))g('rentalspanel').style.display='none'}
 }).catch(function(){})}
 function mrrConnect(){var k=g('mrrkey').value.trim(),s=g('mrrsecret').value.trim(),ep=g('mrrstratum').value.trim();if(!k||!s){g('mrrconnmsg').textContent='Enter your API key and secret.';return}
 var btn=g('mrrconnect');btn.disabled=true;g('mrrconnmsg').textContent='Connecting…';
-fetch('mrr/connect',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({key:k,secret:s,stratum:ep,worker:(g('mrrworker')||{}).value||''})}).then(function(r){return r.json()}).then(function(res){btn.disabled=false;
+fetch('mrr/connect',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({key:k,secret:s,stratum:ep,worker:mrrFullWorker()})}).then(function(r){return r.json()}).then(function(res){btn.disabled=false;
 if(res.connected){g('mrrkey').value='';g('mrrsecret').value='';g('mrrconnmsg').textContent='';mrrStatus()}else g('mrrconnmsg').textContent='Could not connect: '+(res.error||'unknown');
 }).catch(function(){btn.disabled=false;g('mrrconnmsg').textContent='Connection failed.'})}
 function mrrDisconnect(){fetch('mrr/disconnect',{method:'POST'}).then(function(){mrrStatus()}).catch(function(){})}
@@ -449,7 +451,7 @@ if(!q.rigs||!q.rigs.length){g('planmsg').innerHTML=q.minHours?'No rigs rent for 
 else g('planmsg').innerHTML=q.enough?'Covers your target. <b>Confirm</b> below places the rental and charges your MRR BTC balance.':'Only '+fh(q.gotTh*1e12)+' available right now \u2014 a partial fill for a smaller shot. Confirm to rent it, or raise the duration or budget.';
 }).catch(function(){g('planmsg').textContent='Quote failed.';PLAN=null})}
 function doRent(){if(!PLAN||!PLAN.rigIds.length)return;var b=g('confirmbtn');b.disabled=true;b.textContent='Placing…';
-fetch('mrr/rent',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({rigIds:PLAN.rigIds,hours:PLAN.hours,worker:(g('mrrworker')||{}).value||''})}).then(function(r){return r.json()}).then(function(res){b.disabled=false;b.textContent='Confirm & rent — spends your BTC';var rr=g('rentresult');rr.style.display='';
+fetch('mrr/rent',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({rigIds:PLAN.rigIds,hours:PLAN.hours,worker:mrrFullWorker()})}).then(function(r){return r.json()}).then(function(res){b.disabled=false;b.textContent='Confirm & rent — spends your BTC';var rr=g('rentresult');rr.style.display='';
 if(res.error){rr.innerHTML='<p class=hint style="color:var(--warn)">Rent failed: '+esc(res.error)+'</p>';return}
 rr.innerHTML='<p class=hint style="color:var(--ph)">Placed '+res.placed+' rental'+(res.placed===1?'':'s')+'. The rented hashrate will connect to this node; any block it finds pays you minus the 0.5% fee.</p>';mrrStatus();
 }).catch(function(){b.disabled=false;b.textContent='Confirm & rent — spends your BTC';var rr=g('rentresult');rr.style.display='';rr.innerHTML='<p class=hint style="color:var(--warn)">Rent request failed.</p>'})}
@@ -459,7 +461,15 @@ else{t('oNote','Connect your MiningRigRentals account at the top of this section
 var REGION_LABELS={'us-east':'US \u2014 East','us-central':'US \u2014 Central','us-west':'US \u2014 West','us-tx':'US \u2014 Texas','us-south':'US \u2014 South','us-se':'US \u2014 Southeast','us-ne':'US \u2014 Northeast','us-nw':'US \u2014 Northwest','ca':'Canada','eu':'Europe','eu-de':'Germany','eu-ru':'Russia','eu-fi':'Finland','eu-pl':'Poland','eu-gb':'United Kingdom','eu-fr':'France','eu-nl':'Netherlands','eu-no':'Norway','eu-se':'Sweden','eu-ua':'Ukraine','ap-sg':'Singapore','ap-jp':'Japan','ap-kr':'South Korea','ap-in':'India','ap':'Asia Pacific','jp':'Japan','hk':'Hong Kong','eu-uk':'United Kingdom','sa-br':'Brazil','sa':'South America','oc-au':'Australia','af':'Africa','af-za':'South Africa'};
 function regLabel(c){return REGION_LABELS[c]||String(c).toUpperCase()}
 function loadRegions(){fetch('mrr/regions',{cache:'no-store'}).then(function(r){return r.json()}).then(function(d){var box=g('cRegion');if(!box||!d.regions)return;var sel={};[].slice.call(box.querySelectorAll('input:checked')).forEach(function(c){sel[c.value]=1});if(!d.regions.length){box.innerHTML='<span class=hint style="margin:0">No rigs available right now.</span>';return}box.innerHTML=d.regions.map(function(r){return '<label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;text-transform:none;letter-spacing:0;color:var(--txt);cursor:pointer;font-weight:400"><input type=checkbox value="'+esc(r.code)+'"'+(sel[r.code]?' checked':'')+' style="accent-color:var(--ph);width:14px;height:14px;margin:0"> '+esc(regLabel(r.code))+' ('+r.count+')</label>'}).join('')}).catch(function(){})}
-function mrrWorkerSave(){var wf=g('mrrworker');if(!wf)return;var w=wf.value.trim(),b=g('mrrworkersave');if(b){b.disabled=true;b.textContent='Saving…'}fetch('mrr/worker',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({worker:w})}).then(function(r){return r.json()}).then(function(){if(b){b.disabled=false;b.textContent='Saved'}setTimeout(function(){if(b)b.textContent='Save'},1500)}).catch(function(){if(b){b.disabled=false;b.textContent='Save'}})}
+// Rented rigs connect under one stratum username. We build it from two fields: the BCH payout
+// address and an optional worker label, joined as "address.worker" (stratum reads the part before
+// the first dot as the payout address, the rest as the label). Either may be blank.
+function mrrFullWorker(){var a=((g('mrraddr')||{}).value||'').trim(),w=((g('mrrworker')||{}).value||'').trim();return w?(a?a+'.'+w:w):a}
+// Split a stored username back into the two boxes (unless the user is editing one). A value with a
+// dot splits there; a dotless value goes in the address box if it looks like an address (has a
+// colon, or a long address-like token), otherwise it is treated as a plain label.
+function mrrSetWorker(full){var a=g('mrraddr'),w=g('mrrworker');if(!a||!w)return;if(document.activeElement===a||document.activeElement===w)return;full=String(full||'').trim();var i=full.indexOf('.');if(i>=0){a.value=full.slice(0,i);w.value=full.slice(i+1);return}if(full.indexOf(':')>=0||/^[a-z0-9]{26,}$/i.test(full)){a.value=full;w.value=''}else{a.value='';w.value=full}}
+function mrrWorkerSave(){var b=g('mrrworkersave');if(b){b.disabled=true;b.textContent='Saving…'}fetch('mrr/worker',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({worker:mrrFullWorker()})}).then(function(r){return r.json()}).then(function(){if(b){b.disabled=false;b.textContent='Saved'}setTimeout(function(){if(b)b.textContent='Save'},1500)}).catch(function(){if(b){b.disabled=false;b.textContent='Save'}})}
 function fmtLeft(u){if(!u)return '\u2014';var s=u-Date.now()/1000;if(s<=0)return 'ending';var h=Math.floor(s/3600),m=Math.floor((s%3600)/60);return h>0?h+'h '+m+'m':m+'m'}
 function loadRentals(){fetch('mrr/rentals',{cache:'no-store'}).then(function(r){return r.json()}).then(function(d){var box=g('rentalsrows'),pan=g('rentalspanel');if(!box)return;var list=d.rentals||[];if(!list.length){box.innerHTML='<p class=hint style="margin:0">No active rentals.</p>';t('rentalssum','none active');if(pan)pan.style.display=MRRCONN?'':'none';return}if(pan)pan.style.display='';var tot=0;list.forEach(function(r){tot+=r.avgTh||0});t('rentalssum',list.length+' rental'+(list.length===1?'':'s')+' \u00b7 '+fh(tot*1e12)+' now');box.innerHTML=list.map(function(r){var pct=Math.round(r.percent||0),live=pct>=50,col=live?'var(--ph)':(pct>=15?'var(--warn)':'#ff6b6b');return '<div style="padding:8px 0;border-top:1px solid var(--line)"><div class=row style="border:0;padding:0"><span class=k><span class="dot '+(live?'live':'dead')+'"></span>'+esc(r.name)+'</span><span class=v style="color:'+col+'">'+pct+'% of hired</span></div><div class=row style="border:0;padding:2px 0 0"><span class=k style="font-size:11px;color:var(--dim)">'+fh((r.avgTh||0)*1e12)+' now \u00b7 '+esc(r.status||'active')+'</span><span class=v style="font-size:11px;color:var(--dim)">ends in '+fmtLeft(r.endUnix)+'</span></div></div>'}).join('')}).catch(function(){})}
 function setupMrr(){var a=g('mrrconnect');if(a)a.addEventListener('click',mrrConnect);var b=g('mrrdisc');if(b)b.addEventListener('click',mrrDisconnect);var c=g('planbtn');if(c)c.addEventListener('click',getPlan);var d=g('confirmbtn');if(d)d.addEventListener('click',doRent);var rb=g('rentbtn');if(rb)rb.addEventListener('click',rentNow);var ws=g('mrrworkersave');if(ws)ws.addEventListener('click',mrrWorkerSave);mrrStatus();setInterval(mrrStatus,30000)}
