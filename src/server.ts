@@ -570,7 +570,7 @@ function hv(s,k){var h=s.hashrate||{};return k==='h5'?(h['5m']||0):k==='h10'?(h[
 function sval(s,k){if(k==='label')return String(s.label||s.addr||'').toLowerCase();if(k==='addr')return String(s.addr||'').toLowerCase();if(k==='accepted')return s.accepted||0;if(k==='rejected')return s.rejected||0;if(k==='bestDiff')return s.bestDiff||0;return hv(s,k)}
 function sortW(w){if(!SKEY)return w.sort(function(x,y){return (Number(y.online)-Number(x.online))||(hv(y,'h5')-hv(x,'h5'))});
 return w.sort(function(x,y){var a=sval(x,SKEY),b=sval(y,SKEY);if(typeof a==='string')return (a<b?-1:a>b?1:0)*SDIR;return (a-b)*SDIR})}
-function renderRows(){if(!LAST)return;var rows=document.getElementById('rows');var w=(LAST.workers||[]).slice();
+function renderRows(){if(!LAST)return;var rows=document.getElementById('rows');var w=(LAST.workers||[]).filter(function(s){return s.online;});
 if(!w.length){rows.innerHTML='<tr><td class=empty colspan=9>scanning for miners…</td></tr>';return}
 sortW(w);
 rows.innerHTML=w.map(function(s){var h=s.hashrate||{};
